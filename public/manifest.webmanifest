@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "BAWA Shutter Manager",
+  "short_name": "BAWA Shutter",
+  "description": "BAWA Rolling Shutter quotations, billing, GST, and site measurements.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#143c8c",
+  "icons": [
+    { "src": "./pwa-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./pwa-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./pwa-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
