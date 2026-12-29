@@ -1,3 +1,5 @@
+import { formatDateIN, todayIST } from "./utils";
+
 export interface OrderPayment {
   id: string;
   amount: number;
@@ -25,14 +27,15 @@ export interface ConfirmedOrder {
   updatedAt: string;
 }
 
-/** Days left until fitting date (negative = overdue). null if no date. */
+/** Days left until fitting date in Asia/Kolkata (negative = overdue). null if no date. */
 export function daysToFitting(o: ConfirmedOrder): number | null {
   if (!o.fittingDate) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = new Date(`${o.fittingDate}T00:00:00`);
-  if (isNaN(d.getTime())) return null;
-  return Math.round((d.getTime() - today.getTime()) / 86400000);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(o.fittingDate.trim());
+  if (!m) return null;
+  const [ty, tm, td] = todayIST().split("-").map(Number);
+  const todayUtc = Date.UTC(ty, tm - 1, td);
+  const fitUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Math.round((fitUtc - todayUtc) / 86400000);
 }
 
 /** Orders needing a reminder: fitting within next 3 days or overdue, not completed. */
@@ -156,7 +159,7 @@ export function orderText(o: ConfirmedOrder): string {
     "",
     "Payments:",
     ...(o.payments || []).map(
-      (p, i) => `${i + 1}. ${inr(p.amount)} — ${new Date(p.date).toLocaleDateString("en-IN")}${p.note ? ` (${p.note})` : ""}`
+      (p, i) => `${i + 1}. ${inr(p.amount)} — ${formatDateIN(p.date)}${p.note ? ` (${p.note})` : ""}`
     ),
   ].filter(Boolean);
   return lines.join("\n");

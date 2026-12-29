@@ -22,7 +22,7 @@ import { generatePdf } from "@/lib/pdf";
 import { COMPANY } from "@/lib/constants";
 import { PRODUCT_LIST, getProductConfig, ProductType } from "@/lib/products";
 import { PDF_THEMES } from "@/lib/pdf-themes";
-import { parseMoney } from "@/lib/utils";
+import { parseMoney, todayDisplayIN } from "@/lib/utils";
 import logo from "@/assets/logo.png";
 import {
   saveQuotation,
@@ -205,7 +205,7 @@ export default function Index() {
     [customerName, customerPhone, billingAddress, siteAddress, quotationNo, productType, shutters, quotedCustomItems, areaPricingByProduct, pricingSettings, currentDetails, currentPaymentTerms, materialOverridesList, netAfterDiscount, discountNote]
   );
 
-  const dateStr = new Date().toLocaleDateString("en-IN");
+  const dateStr = todayDisplayIN();
   const allPhotos = productConfig.hasShutterCalc ? shutters.flatMap((s) => s.photos) : [];
 
   useEffect(() => {

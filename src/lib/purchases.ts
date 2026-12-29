@@ -1,3 +1,5 @@
+import { INDIA_TZ, dateKeyIST, todayIST } from "./utils";
+
 export interface PurchaseBill {
   id: string;
   supplierName: string;
@@ -103,7 +105,7 @@ export function newPurchase(): PurchaseBill {
   return {
     id: crypto.randomUUID(),
     supplierName: "",
-    billDate: new Date().toISOString().slice(0, 10),
+    billDate: todayIST(),
     taxable: 0,
     gst: 0,
     total: 0,
@@ -113,17 +115,18 @@ export function newPurchase(): PurchaseBill {
 }
 
 export function monthKey(date: string): string {
-  const m = /^(\d{4})-(\d{2})-\d{2}/.exec((date || "").trim());
-  if (m) return `${m[1]}-${m[2]}`;
-  const d = new Date(date);
-  if (isNaN(d.getTime())) return "unknown";
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const key = dateKeyIST(date);
+  return key ? key.slice(0, 7) : "unknown";
 }
 
 export function monthLabel(key: string): string {
   const [y, m] = key.split("-").map(Number);
   if (!y || !m) return key;
-  return new Date(y, m - 1, 1).toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  return new Date(Date.UTC(y, m - 1, 1, 12, 0, 0)).toLocaleDateString("en-IN", {
+    timeZone: INDIA_TZ,
+    month: "long",
+    year: "numeric",
+  });
 }
 
 export function inr(n: number): string {

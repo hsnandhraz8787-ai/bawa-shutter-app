@@ -12,6 +12,8 @@ import {
   type BillUnit,
 } from "./billing";
 
+import { todayIST } from "./utils";
+
 export const EWAY_PORTAL_URL = "https://ewaybillgst.gov.in";
 export const EWAY_SCHEMA_VERSION = "1.0.0421";
 
@@ -63,14 +65,12 @@ export function resolveStateCode(gstin?: string, placeOfSupply?: string): number
   return parseInt(HOME_STATE_CODE, 10);
 }
 
-/** Convert YYYY-MM-DD to NIC required DD/MM/YYYY format. */
+/** Convert YYYY-MM-DD to NIC required DD/MM/YYYY format (falling back to today in Asia/Kolkata). */
 export function toNicDate(isoDate?: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec((isoDate || "").trim());
   if (m) return `${m[3]}/${m[2]}/${m[1]}`;
-  const now = new Date();
-  const dd = String(now.getDate()).padStart(2, "0");
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  return `${dd}/${mm}/${now.getFullYear()}`;
+  const [yyyy, mm, dd] = todayIST().split("-");
+  return `${dd}/${mm}/${yyyy}`;
 }
 
 export function cleanVehicleNo(value: string): string {
@@ -98,7 +98,7 @@ export function defaultEwayInput(bill: Bill): EwayTransportInput {
     transporterName: "",
     transporterId: "",
     transDocNo: "",
-    transDocDate: bill.billDate || new Date().toISOString().slice(0, 10),
+    transDocDate: bill.billDate || todayIST(),
   };
 }
 

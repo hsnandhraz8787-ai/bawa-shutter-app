@@ -3,6 +3,8 @@ import autoTable from "jspdf-autotable";
 import { COMPANY } from "./constants";
 import { MaterialRequestPayload, payloadToLines } from "./material-requests";
 
+import { formatDateTimeIN } from "./utils";
+
 export interface RequestRecord {
   id: string;
   worker_username: string;
@@ -24,7 +26,7 @@ export function generateRequestPdf(records: RequestRecord[]): Blob {
   doc.setFontSize(10);
   doc.setFont("helvetica", "normal");
   doc.text("WORKER MATERIAL REQUESTS", 10, 17);
-  doc.text(`Printed: ${new Date().toLocaleString("en-IN")}`, W - 10, 16, { align: "right" });
+  doc.text(`Printed: ${formatDateTimeIN(new Date())}`, W - 10, 16, { align: "right" });
 
   let y = 28;
   doc.setTextColor(0);
@@ -35,7 +37,7 @@ export function generateRequestPdf(records: RequestRecord[]): Blob {
     doc.setFontSize(11);
     doc.setFillColor(235, 240, 250);
     doc.rect(10, y - 5, W - 20, 7, "F");
-    const dt = new Date(r.created_at).toLocaleString("en-IN");
+    const dt = formatDateTimeIN(r.created_at);
     doc.text(`${idx + 1}. ${r.worker_name || r.worker_username} (${r.worker_username}) — ${dt}`, 12, y);
     y += 3;
 

@@ -16,7 +16,7 @@ import {
   findDuplicatePurchase, GstMonthAmounts, GstMonthBalance,
 } from "@/lib/purchases";
 import { supabase } from "@/integrations/supabase/client";
-import { formatDateIN, parseMoney } from "@/lib/utils";
+import { formatDateIN, parseMoney, todayIST } from "@/lib/utils";
 
 export default function GstSummaryPage() {
   const navigate = useNavigate();
@@ -113,7 +113,7 @@ export default function GstSummaryPage() {
         supplierName: d.supplierName || "",
         supplierGstin: d.supplierGstin || "",
         billNo: d.billNo || "",
-        billDate: d.billDate || new Date().toISOString().slice(0, 10),
+        billDate: d.billDate || todayIST(),
         taxable: Number(d.taxable) || 0,
         gst: Number(d.gst) || 0,
         total: Number(d.total) || (Number(d.taxable) || 0) + (Number(d.gst) || 0),

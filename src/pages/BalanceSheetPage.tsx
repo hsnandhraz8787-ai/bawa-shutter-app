@@ -15,7 +15,7 @@ import {
   fittingReminders, fittingLabel, daysToFitting, nextOrderNo,
 } from "@/lib/orders";
 import { COMPANY } from "@/lib/constants";
-import { parseMoney } from "@/lib/utils";
+import { formatDateIN, parseMoney } from "@/lib/utils";
 import logo from "@/assets/logo.png";
 
 const STATUS_LABEL: Record<OrderStatus, string> = {
@@ -156,7 +156,7 @@ export default function BalanceSheetPage() {
             </p>
             {reminders.map((o) => (
               <p key={o.id} className="text-xs font-semibold">
-                {o.customerName} — {new Date(`${o.fittingDate}T00:00:00`).toLocaleDateString("en-IN")}
+                {o.customerName} — {formatDateIN(o.fittingDate)}
                 <span className={`ml-1 ${(daysToFitting(o) ?? 0) < 0 ? "text-destructive" : "text-muted-foreground"}`}>
                   ({fittingLabel(o)})
                 </span>
@@ -192,7 +192,7 @@ export default function BalanceSheetPage() {
                     <span className="text-primary">{o.orderNo}</span> · {o.customerName}
                   </p>
                   <p className="text-xs text-muted-foreground">
-                    {o.quotationNo ? `${o.quotationNo} • ` : ""}{new Date(o.createdAt).toLocaleDateString("en-IN")}
+                    {o.quotationNo ? `${o.quotationNo} • ` : ""}{formatDateIN(o.createdAt)}
                   </p>
                   {o.siteAddress && <p className="text-xs text-muted-foreground">{o.siteAddress}</p>}
                 </div>
@@ -223,7 +223,7 @@ export default function BalanceSheetPage() {
                 <div className="space-y-1">
                   {o.payments.map((p, i) => (
                     <p key={p.id} className="text-xs text-muted-foreground">
-                      {i + 1}. {inr(p.amount)} • {new Date(p.date).toLocaleDateString("en-IN")}
+                      {i + 1}. {inr(p.amount)} • {formatDateIN(p.date)}
                       {p.note ? ` • ${p.note}` : ""}
                     </p>
                   ))}

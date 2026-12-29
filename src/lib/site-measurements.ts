@@ -56,7 +56,7 @@ export function newSite(): SiteRecord {
     id: crypto.randomUUID(),
     siteNo: nextSiteNo(),
     siteName: "",
-    date: now.toISOString().slice(0, 10),
+    date: todayIST(now),
     gearSide: "right",
     photos: [],
     notes: "",
@@ -100,7 +100,7 @@ export function deleteSite(id: string) {
   persist(loadSites().filter((s) => s.id !== id));
 }
 
-import { formatDateIN } from "./utils";
+import { formatDateIN, todayIST } from "./utils";
 
 export function fmtDate(d: string) {
   return formatDateIN(d);

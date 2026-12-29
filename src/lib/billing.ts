@@ -392,7 +392,7 @@ export function convertToTaxInvoice(id: string): Bill | null {
     id: crypto.randomUUID(),
     docType: "tax_invoice",
     billNo: nextBillNo("tax_invoice"),
-    billDate: new Date().toISOString().slice(0, 10),
+    billDate: todayIST(),
     items: src.items.map((it) => ({ ...it, id: crypto.randomUUID() })),
     createdAt: now,
     updatedAt: now,
@@ -458,7 +458,7 @@ export function newBill(docType: DocType = "tax_invoice"): Bill {
     id: crypto.randomUUID(),
     docType,
     billNo: nextBillNo(docType),
-    billDate: new Date().toISOString().slice(0, 10),
+    billDate: todayIST(),
     partyName: "",
     partyGstin: "",
     partyPhone: "",
@@ -509,7 +509,7 @@ import { calcShutter, calcShutterLineTotal, getShutterCount } from "./calculatio
 import { createAreaPricingItem, emptyAreaPricing, isAreaPricedProduct } from "./area-pricing";
 import { getProductConfig } from "./products";
 import { loadSettings, saveSettings } from "./settings";
-import { parseMoney } from "./utils";
+import { parseMoney, todayIST } from "./utils";
 
 const SHUTTER_HSN = "83024190";
 

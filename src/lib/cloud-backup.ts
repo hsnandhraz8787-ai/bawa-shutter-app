@@ -14,8 +14,10 @@ export interface BackupRow {
   created_at: string;
 }
 
+import { todayIST } from "@/lib/utils";
+
 export function monthKey(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return todayIST(d).slice(0, 7);
 }
 
 export function isAutoBackupOn(): boolean {

@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { ArrowLeft, CloudUpload, Download, ExternalLink, LogIn, RefreshCw, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
+import { formatTimeIN } from "@/lib/utils";
 import {
   KINDS,
   MigrationRow,
@@ -161,7 +162,7 @@ export default function CloudSyncPage() {
                         : "Sab sync hai (Google Cloud)"}
             </p>
             <p className="text-xs text-muted-foreground">
-              {status.lastSyncedAt ? `Last sync ${new Date(status.lastSyncedAt).toLocaleTimeString()}` : "Real-time Firestore sync"}
+              {status.lastSyncedAt ? `Last sync ${formatTimeIN(status.lastSyncedAt)}` : "Real-time Firestore sync"}
               {status.error ? ` · ${status.error}` : ""}
             </p>
           </div>
@@ -290,7 +291,7 @@ export default function CloudSyncPage() {
             <div className="max-h-64 overflow-auto space-y-1">
               {logs.map((l, i) => (
                 <div key={`${l.t}-${i}`} className="flex gap-2 text-xs items-start">
-                  <span className="text-muted-foreground tabular-nums">{new Date(l.t).toLocaleTimeString()}</span>
+                  <span className="text-muted-foreground tabular-nums">{formatTimeIN(l.t)}</span>
                   <span
                     className={`font-bold uppercase w-12 shrink-0 ${
                       l.type === "error"
