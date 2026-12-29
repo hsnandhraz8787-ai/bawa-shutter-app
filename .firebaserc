@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "concentrated-stratum-ntpdm",
+    "production": "concentrated-stratum-ntpdm"
+  }
+}

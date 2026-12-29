@@ -1,11 +1,22 @@
-import { supabase } from "@/integrations/supabase/client";
+import {
+  collection,
+  doc,
+  getDocs,
+  onSnapshot,
+  query,
+  where,
+  writeBatch,
+  type Unsubscribe,
+} from "firebase/firestore";
+import { auth, db, handleFirestoreError, OperationType } from "@/lib/firebase";
 
 /**
- * CLOUD SYNC LAYER (non-destructive)
+ * CLOUD SYNC LAYER — FIRESTORE (non-destructive)
  *
- * The app keeps writing/reading localStorage exactly like before.
- * This layer mirrors localStorage <-> Supabase (`app_records`) so every
- * device shows the same data. Nothing local is ever cleared by this file.
+ * The app keeps reading/writing localStorage immediately so offline usage works.
+ * When signed in with Google and Cloud Mode is ON, this layer mirrors
+ * localStorage <-> Firestore (`records` collection scoped to `ownerId == uid`)
+ * in real time across phone, tablet, and computer.
  */
 
 export type Kind =
@@ -25,7 +36,6 @@ interface KindDef {
   kind: Kind;
   key: string;
   label: string;
-  /** collection = array of objects with `id`; single = one blob */
   type: "collection" | "single";
 }
 
@@ -43,8 +53,20 @@ export const KINDS: KindDef[] = [
   { kind: "active_quotation", key: "bawa_active_quotation", label: "Active Quotation", type: "single" },
 ];
 
+const RECORDS_COLLECTION = "records";
+const MAX_PAYLOAD_BYTES = 850_000;
 const CLOUD_MODE_KEY = "bawa_cloud_mode";
+const PENDING_DEL_KEY = "bawa_sync_pending_deletes";
+const PENDING_UPSERT_KEY = "bawa_sync_pending_upserts";
+
+const utf8Encoder = new TextEncoder();
+function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).length;
+}
+
 export const SYNC_EVENT = "bawa-cloud-updated";
+export const SYNC_STATUS_EVENT = "bawa-cloud-status";
+export const SYNC_LOG_EVENT = "bawa-cloud-log";
 
 export function isCloudMode(): boolean {
   return localStorage.getItem(CLOUD_MODE_KEY) === "1";
@@ -63,35 +85,90 @@ function readRaw(key: string): string | null {
   }
 }
 
-function readList(key: string): any[] {
+function readList(key: string): Record<string, unknown>[] {
   const raw = readRaw(key);
   if (!raw) return [];
   try {
     const v = JSON.parse(raw);
-    return Array.isArray(v) ? v : [];
+    return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
   } catch {
     return [];
   }
 }
 
-function stamp(o: any): number {
+function stamp(o: Record<string, unknown> | undefined): number {
   const t = o?.updatedAt || o?.createdAt || o?.deletedAt || o?.billDate || 0;
-  const n = new Date(t).getTime();
+  const n = new Date(String(t)).getTime();
   return isNaN(n) ? 0 : n;
 }
 
-/** Local record counts, per data type. */
 export function localCounts(): Record<Kind, number> {
-  const out: any = {};
+  const out = {} as Record<Kind, number>;
   for (const d of KINDS) {
     out[d.kind] = d.type === "collection" ? readList(d.key).length : readRaw(d.key) ? 1 : 0;
   }
   return out;
 }
 
+/* ---------------- doc ID & createdAt cache ---------------- */
+
+/** Tracks original cloud `createdAt` per docId so updates preserve immutable `createdAt`. */
+const knownCreatedAt = new Map<string, string>();
+let knownCreatedAtUid: string | null = null;
+
+function ensureCreatedAtCacheOwner(uid: string) {
+  if (knownCreatedAtUid !== uid) {
+    knownCreatedAt.clear();
+    knownCreatedAtUid = uid;
+  }
+}
+
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+function safeRecordKey(recId: string): string {
+  const clean = recId.replace(/[^a-zA-Z0-9_-]/g, "_");
+  if (clean === recId && clean.length > 0 && clean.length <= 120) {
+    return clean;
+  }
+  const prefix = (clean || "item").slice(0, 100);
+  return `${prefix}-${fnv1aHex(recId)}`;
+}
+
+/** Deterministic owner-prefixed Firestore docId (never truncates UID, matches firestore.rules). */
+function cloudDocId(uid: string, kind: string, recId: string): string {
+  return `${uid}__${kind}__${safeRecordKey(recId)}`;
+}
+
+function recordId(kind: Kind, r: Record<string, unknown>, idx: number): string {
+  const raw = r?.id ?? r?.gstin ?? r?.quotationNo ?? r?.orderNo ?? r?.siteNo ?? `${kind}-${idx}`;
+  const trimmed = String(raw).trim();
+  return (trimmed || `${kind}-${idx}`).slice(0, 160);
+}
+
+function rowsFor(d: KindDef): { record_id: string; data: unknown }[] {
+  if (d.type === "single") {
+    const raw = readRaw(d.key);
+    if (raw == null) return [];
+    let value: unknown = raw;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      // keep raw string
+    }
+    return [{ record_id: d.key, data: { __single: true, value } }];
+  }
+  return readList(d.key).map((r, i) => ({ record_id: recordId(d.kind, r, i), data: r }));
+}
+
 /* ---------------- backup / restore ---------------- */
 
-/** Full JSON backup of every `bawa_*` browser key (nothing is modified). */
 export function buildBackup(): string {
   const dump: Record<string, unknown> = {};
   for (let i = 0; i < localStorage.length; i++) {
@@ -118,20 +195,22 @@ export function downloadBackup() {
   a.href = url;
   a.download = `bawa-backup-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.json`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-/** Merge a backup file back into local storage (never wipes existing records). */
+/** Merge a backup JSON file (including old Lovable backups) into localStorage safely. */
 export function restoreBackup(json: string): Record<string, number> {
-  const parsed = JSON.parse(json);
-  const data = parsed?.data ?? parsed;
+  const parsed = JSON.parse(json) as { data?: Record<string, unknown> };
+  const data = parsed?.data ?? (parsed as Record<string, unknown>);
   const report: Record<string, number> = {};
-  for (const [key, value] of Object.entries<any>(data || {})) {
-    if (!key.startsWith("bawa_")) continue;
+  for (const [key, value] of Object.entries(data || {})) {
+    if (!key.startsWith("bawa_") || key === CLOUD_MODE_KEY || key === PENDING_DEL_KEY || key === PENDING_UPSERT_KEY) {
+      continue;
+    }
     if (Array.isArray(value)) {
       const existing = readList(key);
-      const map = new Map<string, any>();
-      [...existing, ...value].forEach((r) => {
+      const map = new Map<string, Record<string, unknown>>();
+      [...existing, ...(value as Record<string, unknown>[])].forEach((r) => {
         const id = String(r?.id ?? r?.gstin ?? JSON.stringify(r));
         const prev = map.get(id);
         if (!prev || stamp(r) >= stamp(prev)) map.set(id, prev ? { ...prev, ...r } : r);
@@ -139,15 +218,16 @@ export function restoreBackup(json: string): Record<string, number> {
       const merged = [...map.values()];
       localStorage.setItem(key, JSON.stringify(merged));
       report[key] = merged.length;
-    } else if (readRaw(key) == null) {
+    } else if (readRaw(key) == null && value !== undefined && value !== null) {
       localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value));
       report[key] = 1;
     }
   }
+  window.dispatchEvent(new CustomEvent(SYNC_EVENT));
   return report;
 }
 
-/* ---------------- cloud push / pull ---------------- */
+/* ---------------- Firestore helpers ---------------- */
 
 export interface MigrationRow {
   kind: Kind;
@@ -157,58 +237,151 @@ export interface MigrationRow {
   failed: number;
 }
 
-function recordId(kind: Kind, r: any, idx: number): string {
-  return String(r?.id ?? r?.gstin ?? r?.quotationNo ?? r?.orderNo ?? r?.siteNo ?? `${kind}-${idx}`);
+interface CloudRow {
+  docId: string;
+  kind: string;
+  recordId: string;
+  payloadJson: string;
+  isDeleted: boolean;
+  createdAt?: string;
 }
 
-function rowsFor(d: KindDef): { record_id: string; data: any }[] {
-  if (d.type === "single") {
-    const raw = readRaw(d.key);
-    if (raw == null) return [];
-    let value: any = raw;
-    try {
-      value = JSON.parse(raw);
-    } catch {}
-    return [{ record_id: d.key, data: { __single: true, value } }];
+async function fetchOwnDocs(uid: string): Promise<CloudRow[]> {
+  ensureCreatedAtCacheOwner(uid);
+  const q = query(collection(db, RECORDS_COLLECTION), where("ownerId", "==", uid));
+  const snap = await getDocs(q);
+  const rows: CloudRow[] = snap.docs.map((d) => {
+    const data = d.data();
+    const createdAt = typeof data.createdAt === "string" ? data.createdAt : undefined;
+    if (createdAt) {
+      knownCreatedAt.set(d.id, createdAt);
+    }
+    return {
+      docId: d.id,
+      kind: String(data.kind || ""),
+      recordId: String(data.recordId || ""),
+      payloadJson: String(data.payloadJson || "{}"),
+      isDeleted: Boolean(data.isDeleted),
+      createdAt,
+    };
+  });
+  return rows;
+}
+
+export async function fetchCloudCounts(): Promise<Record<string, number> | null> {
+  const user = auth.currentUser;
+  if (!user) return null;
+  try {
+    const rows = await fetchOwnDocs(user.uid);
+    const counts: Record<string, number> = {};
+    rows.forEach((row) => {
+      if (row.isDeleted) return;
+      counts[row.kind] = (counts[row.kind] || 0) + 1;
+    });
+    return counts;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, RECORDS_COLLECTION);
   }
-  return readList(d.key).map((r, i) => ({ record_id: recordId(d.kind, r, i), data: r }));
 }
 
-/** Upload everything local to the cloud. Idempotent — same id = update, never a duplicate. */
+async function writeRecordsBatch(
+  uid: string,
+  entries: { kind: string; record_id: string; payloadJson: string; isDeleted: boolean }[],
+) {
+  ensureCreatedAtCacheOwner(uid);
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < entries.length; i += 400) {
+    const chunk = entries.slice(i, i + 400);
+    const batch = writeBatch(db);
+    const assignedCreatedAt: { id: string; createdAt: string }[] = [];
+
+    for (const entry of chunk) {
+      const normalizedRecId = entry.record_id.trim().slice(0, 160);
+      if (!normalizedRecId) continue;
+      const id = cloudDocId(uid, entry.kind, normalizedRecId);
+      const ref = doc(db, RECORDS_COLLECTION, id);
+      const existingCreated = knownCreatedAt.get(id);
+
+      if (existingCreated) {
+        // Update existing doc without changing immutable createdAt/ownerId/kind/recordId.
+        batch.update(ref, {
+          payloadJson: entry.payloadJson,
+          isDeleted: entry.isDeleted,
+          updatedAt: nowIso,
+        });
+      } else {
+        batch.set(ref, {
+          ownerId: uid,
+          kind: entry.kind,
+          recordId: normalizedRecId,
+          payloadJson: entry.payloadJson,
+          isDeleted: entry.isDeleted,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        assignedCreatedAt.push({ id, createdAt: nowIso });
+      }
+    }
+
+    try {
+      await batch.commit();
+      for (const item of assignedCreatedAt) {
+        knownCreatedAt.set(item.id, item.createdAt);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, RECORDS_COLLECTION);
+    }
+  }
+}
+
+/** Upload everything local to Firestore. Idempotent — preserves existing createdAt. */
 export async function migrateToCloud(
   onProgress?: (label: string) => void,
 ): Promise<{ report: MigrationRow[]; error?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { report: [], error: "Please sign in with Google first." };
+  // Ensure existing doc IDs & createdAt values are known before batch writes.
+  try {
+    await fetchOwnDocs(user.uid);
+  } catch (err) {
+    return { report: [], error: err instanceof Error ? err.message : "Could not read existing cloud state" };
+  }
+
   const report: MigrationRow[] = [];
   for (const d of KINDS) {
     onProgress?.(d.label);
     const rows = rowsFor(d);
-    let migrated = 0;
+    const valid: { kind: string; record_id: string; payloadJson: string; isDeleted: boolean }[] = [];
     let failed = 0;
-    for (let i = 0; i < rows.length; i += 100) {
-      const chunk = rows
-        .slice(i, i + 100)
-        .map((r) => ({ kind: d.kind, record_id: r.record_id, data: r.data, is_deleted: false }));
-      const { error } = await supabase.from("app_records").upsert(chunk, { onConflict: "kind,record_id" });
-      if (error) failed += chunk.length;
-      else migrated += chunk.length;
+    for (const r of rows) {
+      const payloadJson = JSON.stringify(r.data);
+      if (utf8ByteLength(payloadJson) > MAX_PAYLOAD_BYTES) {
+        failed++;
+        log("error", `${d.label} (${r.record_id}) too large for cloud sync (>850KB)`);
+        continue;
+      }
+      valid.push({ kind: d.kind, record_id: r.record_id, payloadJson, isDeleted: false });
     }
-    report.push({ kind: d.kind, label: d.label, found: rows.length, migrated, failed });
+    if (valid.length) {
+      try {
+        await writeRecordsBatch(user.uid, valid);
+      } catch (err) {
+        failed += valid.length;
+        return {
+          report: [...report, { kind: d.kind, label: d.label, found: rows.length, migrated: 0, failed }],
+          error: err instanceof Error ? err.message : "Upload failed",
+        };
+      }
+    }
+    report.push({ kind: d.kind, label: d.label, found: rows.length, migrated: valid.length, failed });
   }
+  log("push", "Migration complete — all records uploaded to Firestore");
   return { report };
 }
 
-/** Pull cloud data down and merge into local storage. Deleted (tombstoned) rows are removed locally. */
-export async function pullFromCloud(): Promise<{ pulled: number; error?: string }> {
-  const { data, error } = await supabase
-    .from("app_records")
-    .select("kind, record_id, data, is_deleted")
-    .limit(20000);
-  if (error) {
-    log("error", `Pull failed: ${error.message}`);
-    return { pulled: 0, error: error.message };
-  }
-  const byKind = new Map<string, any[]>();
-  (data || []).forEach((r) => {
+function applyCloudRows(rows: CloudRow[]): number {
+  const byKind = new Map<string, CloudRow[]>();
+  rows.forEach((r) => {
     const arr = byKind.get(r.kind) || [];
     arr.push(r);
     byKind.set(r.kind, arr);
@@ -219,40 +392,51 @@ export async function pullFromCloud(): Promise<{ pulled: number; error?: string 
     ...loadPendingUpserts().map((row) => syncKey(row.kind, row.record_id)),
     ...loadPendingDeletes().map((row) => syncKey(row.kind, row.record_id)),
   ]);
+
   applyingCloud = true;
   try {
     for (const d of KINDS) {
-      const rows = byKind.get(d.kind) || [];
-      if (!rows.length) continue;
+      const kindRows = byKind.get(d.kind) || [];
+      if (!kindRows.length) continue;
+
       if (d.type === "single") {
         const key = syncKey(d.kind, d.key);
         if (pendingKeys.has(key)) continue;
-        const live = rows.find((r) => !r.is_deleted);
+        const live = kindRows.find((r) => !r.isDeleted);
         if (live) {
-          const value = (live.data as any)?.value;
-          if (value !== undefined) {
-            localStorage.setItem(d.key, typeof value === "string" ? value : JSON.stringify(value));
-            pulled++;
+          try {
+            const parsed = JSON.parse(live.payloadJson) as { value?: unknown };
+            if (parsed?.value !== undefined) {
+              localStorage.setItem(d.key, typeof parsed.value === "string" ? parsed.value : JSON.stringify(parsed.value));
+              pulled++;
+            }
+          } catch {
+            // ignore malformed JSON
           }
-        } else if (rows.some((row) => row.is_deleted)) {
+        } else if (kindRows.some((r) => r.isDeleted)) {
           localStorage.removeItem(d.key);
         }
         continue;
       }
+
       const local = readList(d.key);
-      const map = new Map<string, any>();
+      const map = new Map<string, Record<string, unknown>>();
       local.forEach((r, i) => map.set(recordId(d.kind, r, i), r));
-      rows.forEach((row) => {
-        const key = syncKey(d.kind, row.record_id);
+      kindRows.forEach((row) => {
+        const key = syncKey(d.kind, row.recordId);
         if (pendingKeys.has(key)) return;
-        if (row.is_deleted) {
-          map.delete(row.record_id);
+        if (row.isDeleted) {
+          map.delete(row.recordId);
           return;
         }
-        const cloud = row.data;
-        const prev = map.get(row.record_id);
-        if (!prev || stamp(cloud) >= stamp(prev)) map.set(row.record_id, cloud);
-        pulled++;
+        try {
+          const cloud = JSON.parse(row.payloadJson) as Record<string, unknown>;
+          const prev = map.get(row.recordId);
+          if (!prev || stamp(cloud) >= stamp(prev)) map.set(row.recordId, cloud);
+          pulled++;
+        } catch {
+          // ignore malformed JSON
+        }
       });
       const merged = [...map.values()].sort((a, b) => stamp(b) - stamp(a));
       localStorage.setItem(d.key, JSON.stringify(merged));
@@ -260,18 +444,28 @@ export async function pullFromCloud(): Promise<{ pulled: number; error?: string 
   } finally {
     applyingCloud = false;
   }
+
   window.dispatchEvent(new CustomEvent(SYNC_EVENT));
-  log("pull", `Pull: ${pulled} records cloud se aaye`);
-  return { pulled };
+  return pulled;
 }
 
+/** Pull cloud data down once and merge into localStorage. */
+export async function pullFromCloud(): Promise<{ pulled: number; error?: string }> {
+  const user = auth.currentUser;
+  if (!user) return { pulled: 0, error: "Sign in required" };
+  try {
+    const rows = await fetchOwnDocs(user.uid);
+    const pulled = applyCloudRows(rows);
+    log("pull", `Pull: ${pulled} records synced from cloud`);
+    return { pulled };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Pull failed";
+    log("error", `Pull failed: ${msg}`);
+    return { pulled: 0, error: msg };
+  }
+}
 
 /* ---------------- background sync + offline queue ---------------- */
-
-const PENDING_DEL_KEY = "bawa_sync_pending_deletes";
-const PENDING_UPSERT_KEY = "bawa_sync_pending_upserts";
-export const SYNC_STATUS_EVENT = "bawa-cloud-status";
-export const SYNC_LOG_EVENT = "bawa-cloud-log";
 
 export interface SyncLog {
   t: number;
@@ -299,7 +493,7 @@ export interface SyncStatus {
 
 let baseline: Map<string, string> | null = null;
 let timer: number | undefined;
-let channel: ReturnType<typeof supabase.channel> | null = null;
+let unsubSnapshot: Unsubscribe | null = null;
 let pushing = false;
 let applyingCloud = false;
 let pendingRealtimePull = false;
@@ -322,7 +516,21 @@ function setStatus(patch: Partial<SyncStatus>) {
   window.dispatchEvent(new CustomEvent(SYNC_STATUS_EVENT, { detail: status }));
 }
 
-/* pending deletes survive reloads while offline */
+interface PendingUpsert {
+  kind: string;
+  record_id: string;
+  data: unknown;
+}
+
+function syncKey(kind: string, id: string): string {
+  return `${kind}|${id}`;
+}
+
+function parseSyncKey(key: string): { kind: string; record_id: string } {
+  const divider = key.indexOf("|");
+  return { kind: key.slice(0, divider), record_id: key.slice(divider + 1) };
+}
+
 function loadPendingDeletes(): { kind: string; record_id: string }[] {
   try {
     const v = JSON.parse(localStorage.getItem(PENDING_DEL_KEY) || "[]");
@@ -333,49 +541,36 @@ function loadPendingDeletes(): { kind: string; record_id: string }[] {
 }
 function savePendingDeletes(list: { kind: string; record_id: string }[]) {
   try {
-    const map = new Map(list.map((r) => [`${r.kind}|${r.record_id}`, r]));
+    const map = new Map(list.map((r) => [syncKey(r.kind, r.record_id), r]));
     localStorage.setItem(PENDING_DEL_KEY, JSON.stringify([...map.values()]));
-  } catch {}
-}
-
-interface PendingUpsert {
-  kind: string;
-  record_id: string;
-  data: any;
-}
-
-function syncKey(kind: string, recordId: string): string {
-  return `${kind}|${recordId}`;
-}
-
-function parseSyncKey(key: string): { kind: string; record_id: string } {
-  const divider = key.indexOf("|");
-  return { kind: key.slice(0, divider), record_id: key.slice(divider + 1) };
+  } catch {
+    // ignore storage errors
+  }
 }
 
 function loadPendingUpserts(): PendingUpsert[] {
   try {
-    const value = JSON.parse(localStorage.getItem(PENDING_UPSERT_KEY) || "[]");
-    return Array.isArray(value) ? value : [];
+    const v = JSON.parse(localStorage.getItem(PENDING_UPSERT_KEY) || "[]");
+    return Array.isArray(v) ? v : [];
   } catch {
     return [];
   }
 }
-
 function savePendingUpserts(list: PendingUpsert[]) {
   try {
-    const map = new Map(list.map((row) => [syncKey(row.kind, row.record_id), row]));
+    const map = new Map(list.map((r) => [syncKey(r.kind, r.record_id), r]));
     localStorage.setItem(PENDING_UPSERT_KEY, JSON.stringify([...map.values()]));
-  } catch {}
+  } catch {
+    // ignore storage errors
+  }
 }
 
-/** Record local changes durably before any network request or remote pull can run. */
 function queueLocalChanges(now: Map<string, string>) {
   const currentBaseline = baseline;
   if (!currentBaseline) return;
 
-  const upserts = new Map(loadPendingUpserts().map((row) => [syncKey(row.kind, row.record_id), row]));
-  const deletes = new Map(loadPendingDeletes().map((row) => [syncKey(row.kind, row.record_id), row]));
+  const upserts = new Map(loadPendingUpserts().map((r) => [syncKey(r.kind, r.record_id), r]));
+  const deletes = new Map(loadPendingDeletes().map((r) => [syncKey(r.kind, r.record_id), r]));
 
   now.forEach((json, key) => {
     const pendingDelete = deletes.has(key);
@@ -399,29 +594,17 @@ function queueLocalChanges(now: Map<string, string>) {
   setStatus({ pending: upserts.size + deletes.size, online: navigator.onLine });
 }
 
-export function diffSyncSnapshots(baselineSnapshot: Map<string, string>, currentSnapshot: Map<string, string>) {
-  const upserts: { key: string; data: string }[] = [];
-  const deletes: string[] = [];
-  currentSnapshot.forEach((data, key) => {
-    if (baselineSnapshot.get(key) !== data) upserts.push({ key, data });
-  });
-  baselineSnapshot.forEach((_data, key) => {
-    if (!currentSnapshot.has(key)) deletes.push(key);
-  });
-  return { upserts, deletes };
-}
-
 function snapshot(): Map<string, string> {
   const m = new Map<string, string>();
   for (const d of KINDS) {
-    rowsFor(d).forEach((r) => m.set(`${d.kind}|${r.record_id}`, JSON.stringify(r.data)));
+    rowsFor(d).forEach((r) => m.set(syncKey(d.kind, r.record_id), JSON.stringify(r.data)));
   }
   return m;
 }
 
-/** Push everything queued (local changes + offline deletes). Retries automatically on failure. */
 async function pushChanges() {
-  if (pushing || !baseline) return;
+  const user = auth.currentUser;
+  if (pushing || !baseline || !user) return;
 
   const now = snapshot();
   queueLocalChanges(now);
@@ -435,53 +618,51 @@ async function pushChanges() {
     return;
   }
   if (!navigator.onLine) {
-    // offline: keep everything queued, retry when the network returns
-    log("queue", `Offline — ${queued} changes queue me`);
+    log("queue", `Offline — ${queued} changes queued safely`);
     setStatus({ pending: queued, online: false, syncing: false });
     return;
   }
 
   pushing = true;
   setStatus({ pending: queued, syncing: true, online: true });
-  const sentUpserts = new Map(upserts.map((row) => [syncKey(row.kind, row.record_id), JSON.stringify(row.data)]));
-  const sentDeletes = new Set(dedupDeletes.map((row) => syncKey(row.kind, row.record_id)));
+  const sentUpserts = new Map(upserts.map((r) => [syncKey(r.kind, r.record_id), JSON.stringify(r.data)]));
+  const sentDeletes = new Set(dedupDeletes.map((r) => syncKey(r.kind, r.record_id)));
+
   try {
-    for (let i = 0; i < upserts.length; i += 100) {
-      const { error } = await supabase
-        .from("app_records")
-        .upsert(
-          upserts.slice(i, i + 100).map((u) => ({ ...u, is_deleted: false, updated_at: new Date().toISOString() })),
-          { onConflict: "kind,record_id" },
-        );
-      if (error) throw new Error(error.message);
+    const batchEntries: { kind: string; record_id: string; payloadJson: string; isDeleted: boolean }[] = [];
+    for (const u of upserts) {
+      const payloadJson = JSON.stringify(u.data);
+      if (utf8ByteLength(payloadJson) > MAX_PAYLOAD_BYTES) {
+        log("error", `Skipped oversized record ${u.kind}/${u.record_id}`);
+        continue;
+      }
+      batchEntries.push({ kind: u.kind, record_id: u.record_id, payloadJson, isDeleted: false });
     }
-    // deletes are tombstoned so other devices remove them too
-    for (let i = 0; i < dedupDeletes.length; i += 100) {
-      const chunk = dedupDeletes.slice(i, i + 100).map((r) => ({
-        kind: r.kind,
-        record_id: r.record_id,
-        data: {},
-        is_deleted: true,
-        updated_at: new Date().toISOString(),
-      }));
-      const { error } = await supabase.from("app_records").upsert(chunk, { onConflict: "kind,record_id" });
-      if (error) throw new Error(error.message);
+    for (const d of dedupDeletes) {
+      batchEntries.push({ kind: d.kind, record_id: d.record_id, payloadJson: "{}", isDeleted: true });
     }
+
+    if (batchEntries.length) {
+      await writeRecordsBatch(user.uid, batchEntries);
+    }
+
     baseline = now;
-    savePendingUpserts(loadPendingUpserts().filter((row) => {
-      const sent = sentUpserts.get(syncKey(row.kind, row.record_id));
-      return sent === undefined || sent !== JSON.stringify(row.data);
-    }));
+    savePendingUpserts(
+      loadPendingUpserts().filter((row) => {
+        const sent = sentUpserts.get(syncKey(row.kind, row.record_id));
+        return sent === undefined || sent !== JSON.stringify(row.data);
+      }),
+    );
     savePendingDeletes(loadPendingDeletes().filter((row) => !sentDeletes.has(syncKey(row.kind, row.record_id))));
     const remaining = loadPendingUpserts().length + loadPendingDeletes().length;
     log("push", `Push: ${upserts.length} saved, ${dedupDeletes.length} deleted`);
     retryDelay = 3000;
     setStatus({ pending: remaining, syncing: false, error: null, lastSyncedAt: Date.now() });
     if (remaining > 0) window.setTimeout(() => void pushChanges(), 300);
-  } catch (e: any) {
-    // keep baseline + queue so the next tick retries (backoff up to 30s)
-    log("error", `Push failed: ${e?.message || "Sync failed"} — retry in ${Math.round(Math.min(retryDelay * 2, 30000) / 1000)}s`);
-    setStatus({ pending: queued, syncing: false, error: e?.message || "Sync failed" });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Sync failed";
+    log("error", `Push failed: ${msg}`);
+    setStatus({ pending: queued, syncing: false, error: msg });
     retryDelay = Math.min(retryDelay * 2, 30000);
     window.setTimeout(() => void pushChanges(), retryDelay);
   } finally {
@@ -496,7 +677,6 @@ async function pushChanges() {
   }
 }
 
-/** Call after any local create/edit/delete for an immediate push (no wait). */
 export function syncSoon() {
   if (!isCloudMode() || !baseline) return;
   queueLocalChanges(snapshot());
@@ -504,13 +684,13 @@ export function syncSoon() {
 }
 
 let patched = false;
-/** Any local bawa_* write triggers a near-instant push. */
 function patchLocalStorage() {
   if (patched) return;
   patched = true;
   const orig = localStorage.setItem.bind(localStorage);
   const origRemove = localStorage.removeItem.bind(localStorage);
-  const isData = (k: string) => k.startsWith("bawa_") && k !== CLOUD_MODE_KEY && k !== PENDING_DEL_KEY && k !== PENDING_UPSERT_KEY;
+  const isData = (k: string) =>
+    k.startsWith("bawa_") && k !== CLOUD_MODE_KEY && k !== PENDING_DEL_KEY && k !== PENDING_UPSERT_KEY;
   localStorage.setItem = (k: string, v: string) => {
     orig(k, v);
     if (isData(k) && !applyingCloud) syncSoon();
@@ -527,7 +707,7 @@ function hookNetwork() {
   netHooked = true;
   window.addEventListener("online", () => {
     retryDelay = 3000;
-    log("info", "Network wapas aaya — auto sync");
+    log("info", "Network back — auto sync");
     setStatus({ online: true });
     void startCloudSync();
   });
@@ -537,52 +717,70 @@ function hookNetwork() {
   });
 }
 
-/** Start mirroring this device with the cloud (only when signed in + cloud mode ON). */
 export async function startCloudSync() {
   hookNetwork();
   if (!isCloudMode()) return;
-  const { data } = await supabase.auth.getSession();
-  if (!data.session) return;
+  const user = auth.currentUser;
+  if (!user) return;
   stopCloudSync();
+  ensureCreatedAtCacheOwner(user.uid);
 
   patchLocalStorage();
   if (navigator.onLine) await pullFromCloud();
   baseline = snapshot();
   await pushChanges();
 
-  timer = window.setInterval(pushChanges, 3000);
+  timer = window.setInterval(() => void pushChanges(), 4000);
 
-  channel = supabase
-    .channel("app_records_sync")
-    .on("postgres_changes", { event: "*", schema: "public", table: "app_records" }, () => {
+  const q = query(collection(db, RECORDS_COLLECTION), where("ownerId", "==", user.uid));
+  unsubSnapshot = onSnapshot(
+    q,
+    (snap) => {
       if (pushing) {
         pendingRealtimePull = true;
         return;
       }
-      void pullFromCloud().then(() => {
-        if (baseline) baseline = snapshot();
-        setStatus({ lastSyncedAt: Date.now() });
+      const rows: CloudRow[] = snap.docs.map((d) => {
+        const data = d.data();
+        const createdAt = typeof data.createdAt === "string" ? data.createdAt : undefined;
+        if (createdAt) {
+          knownCreatedAt.set(d.id, createdAt);
+        }
+        return {
+          docId: d.id,
+          kind: String(data.kind || ""),
+          recordId: String(data.recordId || ""),
+          payloadJson: String(data.payloadJson || "{}"),
+          isDeleted: Boolean(data.isDeleted),
+          createdAt,
+        };
       });
-    })
-    .subscribe();
+      applyCloudRows(rows);
+      if (baseline) baseline = snapshot();
+      setStatus({ lastSyncedAt: Date.now() });
+    },
+    (err) => {
+      log("error", err.message);
+      setStatus({ error: err.message });
+    },
+  );
 }
 
 export function stopCloudSync() {
   if (timer) window.clearInterval(timer);
   timer = undefined;
-  if (channel) supabase.removeChannel(channel);
-  channel = null;
+  if (unsubSnapshot) unsubSnapshot();
+  unsubSnapshot = null;
   baseline = null;
 }
 
-/** Force an immediate two-way sync (used by the Sync Now button). */
 export async function syncNow() {
   if (pushing) {
     pendingRealtimePull = true;
     return;
   }
   await pushChanges();
-  if (navigator.onLine) {
+  if (navigator.onLine && auth.currentUser) {
     await pullFromCloud();
     baseline = snapshot();
     setStatus({ lastSyncedAt: Date.now() });

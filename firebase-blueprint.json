@@ -1,0 +1,53 @@
+{
+  "entities": {
+    "AppRecord": {
+      "title": "AppRecord",
+      "description": "Owner-scoped synced business record (quotation, bill, trash bill, party, order, purchase, site measurement, settings, or draft) stored as a validated JSON payload.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner who owns this record (immutable).",
+          "maxLength": 128
+        },
+        "kind": {
+          "type": "string",
+          "description": "Record collection type (immutable).",
+          "maxLength": 32,
+          "pattern": "^(quotations|measurements|bills|bills_trash|parties|orders|purchases|settings|draft|site_draft|active_quotation)$"
+        },
+        "recordId": {
+          "type": "string",
+          "description": "Stable client-side record identifier within its kind (immutable).",
+          "maxLength": 160
+        },
+        "payloadJson": {
+          "type": "string",
+          "description": "JSON-serialized record payload (empty string or '{}' when tombstoned).",
+          "maxLength": 900000
+        },
+        "isDeleted": {
+          "type": "boolean",
+          "description": "Tombstone flag so deletions sync across all devices."
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp when this cloud document was first created (immutable).",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp when this cloud document was last updated.",
+          "maxLength": 40
+        }
+      },
+      "required": ["ownerId", "kind", "recordId", "payloadJson", "isDeleted", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/records/{docId}": {
+      "schema": "AppRecord",
+      "description": "Private owner-only synced records across phone, tablet, and desktop."
+    }
+  }
+}

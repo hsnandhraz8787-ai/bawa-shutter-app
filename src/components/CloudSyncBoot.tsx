@@ -1,20 +1,23 @@
 import { useEffect } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 import { startCloudSync, stopCloudSync } from "@/lib/cloud-sync";
-import { supabase } from "@/integrations/supabase/client";
-import { runAutoBackupIfDue } from "@/lib/cloud-backup";
 
-/** Starts background cloud mirroring whenever Cloud Mode is ON and a session exists. */
+/** Starts real-time Firestore mirroring whenever Cloud Mode is ON and Google user is signed in. */
 export default function CloudSyncBoot() {
   useEffect(() => {
-    void startCloudSync().then(() => runAutoBackupIfDue());
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => {
-      if (session) void startCloudSync().then(() => runAutoBackupIfDue());
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (user) void startCloudSync();
       else stopCloudSync();
     });
-    const onVisible = () => { if (document.visibilityState === "visible") void startCloudSync(); };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && auth.currentUser) {
+        void startCloudSync();
+      }
+    };
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      sub.subscription.unsubscribe();
+      unsub();
       document.removeEventListener("visibilitychange", onVisible);
       stopCloudSync();
     };

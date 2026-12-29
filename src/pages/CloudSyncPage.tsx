@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { ArrowLeft, CloudUpload, Download, RefreshCw, ShieldCheck, Upload } from "lucide-react";
+import { ArrowLeft, CloudUpload, Download, ExternalLink, LogIn, RefreshCw, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   KINDS,
   MigrationRow,
   downloadBackup,
+  fetchCloudCounts,
   isCloudMode,
   localCounts,
   migrateToCloud,
@@ -28,14 +26,10 @@ import {
   type SyncLog,
 } from "@/lib/cloud-sync";
 
-const BACKUP_FLAG = "bawa_backup_done";
-
 export default function CloudSyncPage() {
   const navigate = useNavigate();
-  const { user, signIn, signOut, username } = useAuth();
-  const [creds, setCreds] = useState({ username: "owner", password: "" });
+  const { user, signInWithGoogle, signOut, username, authError, needsBrowserOpen } = useAuth();
   const [busy, setBusy] = useState(false);
-  const [backedUp, setBackedUp] = useState(localStorage.getItem(BACKUP_FLAG) === "1");
   const [report, setReport] = useState<MigrationRow[] | null>(null);
   const [cloudCounts, setCloudCounts] = useState<Record<string, number> | null>(null);
   const [cloud, setCloud] = useState(isCloudMode());
@@ -45,15 +39,23 @@ export default function CloudSyncPage() {
   const localTotal = Object.values(local).reduce((a, b) => a + b, 0);
 
   const refreshCloudCounts = async () => {
-    if (!user) return;
-    const { data, error } = await supabase.from("app_records").select("kind").limit(20000);
-    if (error) { setCloudCounts(null); return; }
-    const m: Record<string, number> = {};
-    (data || []).forEach((r) => { m[r.kind] = (m[r.kind] || 0) + 1; });
-    setCloudCounts(m);
+    if (!user) {
+      setCloudCounts(null);
+      return;
+    }
+    try {
+      const counts = await fetchCloudCounts();
+      setCloudCounts(counts);
+    } catch (err) {
+      setCloudCounts(null);
+      toast.error(err instanceof Error ? err.message : "Could not load cloud counts");
+    }
   };
 
-  useEffect(() => { void refreshCloudCounts(); }, [user]);
+  useEffect(() => {
+    void refreshCloudCounts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   const [status, setStatus] = useState<SyncStatus>(getSyncStatus());
   useEffect(() => {
@@ -71,45 +73,59 @@ export default function CloudSyncPage() {
 
   const handleBackup = () => {
     downloadBackup();
-    localStorage.setItem(BACKUP_FLAG, "1");
-    setBackedUp(true);
     toast.success("Backup file downloaded — keep it safe");
   };
 
-  const handleLogin = async () => {
+  const handleGoogleLogin = async () => {
     setBusy(true);
-    const { error } = await signIn(creds.username, creds.password);
+    const { error } = await signInWithGoogle();
     setBusy(false);
     if (error) toast.error(error);
-    else toast.success("Signed in");
+    else toast.success("Signed in with Google!");
   };
 
   const handleMigrate = async () => {
-    if (!backedUp) { toast.error("Pehle backup download karo"); return; }
+    if (!user) {
+      toast.error("Pehle Google se sign in karo");
+      return;
+    }
     setBusy(true);
-    const { report } = await migrateToCloud();
+    const { report: nextReport, error } = await migrateToCloud();
     setBusy(false);
-    setReport(report);
+    setReport(nextReport);
     await refreshCloudCounts();
-    const failed = report.reduce((a, r) => a + r.failed, 0);
-    if (failed) toast.error(`${failed} records failed — local data safe, try again`);
-    else toast.success("Migration complete — local data untouched");
+    const failed = nextReport.reduce((a, r) => a + r.failed, 0);
+    if (error || failed) toast.error(error || `${failed} records could not be uploaded`);
+    else toast.success("Saara data Google Cloud Firestore mein upload ho gaya!");
   };
 
   const handleToggleCloud = async (on: boolean) => {
+    if (on && !user) {
+      toast.error("Pehle Google se sign in karo");
+      return;
+    }
     setCloud(on);
     setCloudMode(on);
-    if (on) { await startCloudSync(); toast.success("Cloud Mode ON — all devices now sync"); }
-    else { stopCloudSync(); toast("Cloud Mode OFF — app using this device only"); }
+    if (on) {
+      await startCloudSync();
+      await refreshCloudCounts();
+      toast.success("Cloud Sync ON — sab devices ab live sync honge!");
+    } else {
+      stopCloudSync();
+      toast("Cloud Sync OFF — ab sirf is device par save hoga");
+    }
   };
 
   const handleRestore = async (file: File) => {
     const text = await file.text();
     try {
       const r = restoreBackup(text);
-      toast.success(`Restored: ${Object.keys(r).length} data types merged`);
+      toast.success(`Backup import ho gaya (${Object.keys(r).length} categories merged)`);
+      if (user && cloud) {
+        await handleMigrate();
+      }
     } catch {
-      toast.error("Backup file not readable");
+      toast.error("Backup file padh nahi paaye — valid JSON file chuno");
     }
   };
 
@@ -123,35 +139,99 @@ export default function CloudSyncPage() {
       </div>
 
       <div className="max-w-lg md:max-w-3xl lg:max-w-5xl mx-auto px-4 mt-4 space-y-5">
-        <div className="rounded-2xl border-2 border-primary/30 bg-primary/5 p-4 text-sm space-y-1">
-          <p className="font-extrabold text-primary">Standalone Mobile App (Offline-Ready)</p>
-          <p className="text-xs text-muted-foreground">
-            Yeh nawa app Lovable se alag hai. Lovable wala purana data bilkul safe aur untouched hai. Yahan saara data is phone/browser par save hota hai — niche Backup/Restore JSON se kabhi bhi save ya transfer kar sakte ho.
-          </p>
-        </div>
+        {/* Live status */}
         <div className="rounded-2xl border-2 border-border bg-card p-4 flex items-center gap-3">
-          <span className={`h-3 w-3 rounded-full ${status.online ? (status.pending ? "bg-amber-500" : "bg-green-500") : "bg-destructive"}`} />
+          <span
+            className={`h-3 w-3 rounded-full ${
+              !status.online ? "bg-destructive" : user && cloud ? (status.pending ? "bg-amber-500" : "bg-green-500") : "bg-muted-foreground"
+            }`}
+          />
           <div className="flex-1 text-sm">
             <p className="font-bold">
               {!status.online
-                ? "Offline — changes queue me safe hain"
-                : status.syncing
-                  ? "Syncing..."
-                  : status.pending
-                    ? `${status.pending} changes pending — retry ho raha hai`
-                    : "Sab sync hai"}
+                ? "Offline — changes safe queue mein hain"
+                : !user
+                  ? "Google Sign-In karo Cloud Sync ke liye"
+                  : !cloud
+                    ? "Cloud Sync OFF hai"
+                    : status.syncing
+                      ? "Syncing..."
+                      : status.pending
+                        ? `${status.pending} changes pending — upload ho raha hai`
+                        : "Sab sync hai (Google Cloud)"}
             </p>
             <p className="text-xs text-muted-foreground">
-              {status.lastSyncedAt ? `Last sync ${new Date(status.lastSyncedAt).toLocaleTimeString()}` : "Cloud Mode ON karo"}
+              {status.lastSyncedAt ? `Last sync ${new Date(status.lastSyncedAt).toLocaleTimeString()}` : "Real-time Firestore sync"}
               {status.error ? ` · ${status.error}` : ""}
             </p>
           </div>
-          <Button size="sm" variant="outline" onClick={() => void syncNow()} disabled={!status.online}>
+          <Button size="sm" variant="outline" onClick={() => void syncNow()} disabled={!status.online || !user || !cloud}>
             <RefreshCw className="h-4 w-4" />
           </Button>
         </div>
 
-        <div className="rounded-2xl border-2 border-primary/30 bg-card p-4">
+        {/* Step 1: Google Sign-In */}
+        <div className="rounded-2xl border-2 border-primary/30 bg-card p-4 space-y-3">
+          <p className="text-sm font-extrabold">Step 1 — Google Login (har phone/computer par)</p>
+          {user ? (
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-green-600 shrink-0" />
+              <p className="text-sm flex-1 font-semibold truncate">Signed in: {username}</p>
+              <Button variant="ghost" size="sm" onClick={() => void signOut()}>
+                Sign out
+              </Button>
+            </div>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                Kisi naye password ki zaroorat nahi — seedha apne Google Account se ek tap mein login karo.
+              </p>
+              <Button className="w-full h-12 font-bold" disabled={busy} onClick={() => void handleGoogleLogin()}>
+                <LogIn className="mr-2 h-4 w-4" /> {busy ? "Signing in…" : "Sign in with Google"}
+              </Button>
+              {authError && (
+                <p role="alert" className="text-xs text-destructive font-medium">
+                  {authError}
+                </p>
+              )}
+              {needsBrowserOpen && (
+                <Button asChild variant="outline" className="w-full h-11 font-semibold">
+                  <a href={window.location.href} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="mr-2 h-4 w-4" /> Open in Browser to Sign In
+                  </a>
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Step 2: Backup & Import old data */}
+        <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
+          <p className="text-sm font-extrabold">Step 2 — Purana Data Import / Backup (JSON)</p>
+          <p className="text-xs text-muted-foreground">
+            Purana backup JSON file yahan import kar sakte ho — sab quotations, bills, parties, orders aur measurements merge ho jayenge.
+          </p>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="application/json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleRestore(f);
+              e.target.value = "";
+            }}
+          />
+          <Button className="w-full h-12 font-bold" onClick={() => fileRef.current?.click()}>
+            <Upload className="mr-2 h-4 w-4" /> Restore / Import Backup File (JSON)
+          </Button>
+          <Button className="w-full h-11 font-semibold" variant="outline" onClick={handleBackup}>
+            <Download className="mr-2 h-4 w-4" /> Download Full Backup (JSON)
+          </Button>
+        </div>
+
+        {/* Local vs Cloud counts */}
+        <div className="rounded-2xl border-2 border-border bg-card p-4">
           <p className="text-sm font-bold text-primary mb-2">Is device ka data</p>
           <div className="space-y-1">
             {KINDS.map((k) => (
@@ -164,93 +244,45 @@ export default function CloudSyncPage() {
               </div>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground mt-2">Total {localTotal} local records. Kuch bhi delete nahi hoga.</p>
+          <p className="text-xs text-muted-foreground mt-2">Total {localTotal} local records.</p>
         </div>
 
-        {/* Step 1 */}
+        {/* Step 3: Upload & Turn ON */}
         <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
-          <p className="text-sm font-extrabold">Step 1 — Backup (zaroori)</p>
-          <Button className="w-full h-12 font-bold" variant="outline" onClick={handleBackup}>
-            <Download className="mr-2 h-4 w-4" /> Download Full Backup (JSON)
+          <p className="text-sm font-extrabold">Step 3 — Google Cloud Sync ON karo</p>
+          <Button className="w-full h-12 font-bold" disabled={!user || busy} onClick={() => void handleMigrate()}>
+            <CloudUpload className="mr-2 h-4 w-4" /> {busy ? "Uploading…" : "Upload All Local Data to Cloud"}
           </Button>
-          {backedUp && <p className="text-xs text-green-600 font-semibold">Backup ho chuka hai ✓</p>}
-          <input ref={fileRef} type="file" accept="application/json" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleRestore(f); e.target.value = ""; }} />
-          <Button variant="ghost" className="w-full h-11" onClick={() => fileRef.current?.click()}>
-            <Upload className="mr-2 h-4 w-4" /> Restore from backup file (merge only)
-          </Button>
-        </div>
-
-        {/* Step 2 */}
-        <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
-          <p className="text-sm font-extrabold">Step 2 — Owner Login (har device par)</p>
-          {user ? (
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-green-600" />
-              <p className="text-sm flex-1 font-semibold">Signed in as {username}</p>
-              <Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>
-            </div>
-          ) : (
-            <>
-              <Label className="text-xs">Username</Label>
-              <Input className="h-12" value={creds.username} onChange={(e) => setCreds({ ...creds, username: e.target.value.toLowerCase() })} />
-              <Label className="text-xs">Password</Label>
-              <Input className="h-12" type="password" value={creds.password} onChange={(e) => setCreds({ ...creds, password: e.target.value })} />
-              <Button className="w-full h-12 font-bold" disabled={busy} onClick={handleLogin}>Sign in</Button>
-            </>
-          )}
-        </div>
-
-        {/* Step 3 */}
-        <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
-          <p className="text-sm font-extrabold">Step 3 — Upload data to cloud (sirf purane phone par)</p>
-          <Button className="w-full h-12 font-bold" disabled={!user || busy || !backedUp} onClick={handleMigrate}>
-            <CloudUpload className="mr-2 h-4 w-4" /> {busy ? "Uploading…" : "Upload My Data to Cloud"}
-          </Button>
-          <p className="text-xs text-muted-foreground">
-            Dobara chalane par duplicate nahi banega — same record update hota hai.
-          </p>
           {report && (
             <div className="rounded-xl bg-muted p-3 space-y-1">
-              <p className="text-xs font-bold mb-1">Migration Report</p>
+              <p className="text-xs font-bold mb-1">Upload Report</p>
               {report.map((r) => (
                 <div key={r.kind} className="flex justify-between text-xs">
                   <span>{r.label}</span>
                   <span className="font-semibold">
-                    {r.migrated} migrated{r.failed ? ` · ${r.failed} failed` : ""} (found {r.found})
+                    {r.migrated} uploaded{r.failed ? ` · ${r.failed} failed` : ""} (found {r.found})
                   </span>
                 </div>
               ))}
             </div>
           )}
-        </div>
-
-        {/* Step 4 */}
-        <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
-          <p className="text-sm font-extrabold">Step 4 — Verify &amp; switch ON</p>
-          <Button variant="outline" className="w-full h-11" disabled={!user} onClick={async () => { await refreshCloudCounts(); toast.success("Cloud counts refreshed"); }}>
-            <RefreshCw className="mr-2 h-4 w-4" /> Check cloud data
-          </Button>
           <div className="flex items-center justify-between rounded-xl bg-muted p-3">
             <div>
-              <p className="text-sm font-bold">Cloud Mode</p>
-              <p className="text-xs text-muted-foreground">ON = sab devices same data</p>
+              <p className="text-sm font-bold">Auto Cloud Sync</p>
+              <p className="text-xs text-muted-foreground">ON = sab devices par live same data</p>
             </div>
-            <Switch checked={cloud} onCheckedChange={handleToggleCloud} disabled={!user} />
+            <Switch checked={cloud} onCheckedChange={(v) => void handleToggleCloud(v)} disabled={!user} />
           </div>
-          {cloud && (
-            <Button variant="outline" className="w-full h-11" onClick={async () => { await syncNow(); toast.success("Synced"); }}>
-              <RefreshCw className="mr-2 h-4 w-4" /> Sync Now
-            </Button>
-          )}
+          <Button variant="outline" className="w-full h-11" disabled={!user} onClick={() => void refreshCloudCounts()}>
+            <RefreshCw className="mr-2 h-4 w-4" /> Refresh Cloud Counts
+          </Button>
         </div>
-        {/* Live sync logs */}
+
+        {/* Logs */}
         <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-2">
           <div className="flex items-center justify-between">
             <p className="text-sm font-extrabold">Sync Activity</p>
-            <span className="text-xs font-bold text-muted-foreground">
-              Queue: {status.pending}
-            </span>
+            <span className="text-xs font-bold text-muted-foreground">Queue: {status.pending}</span>
           </div>
           {logs.length === 0 ? (
             <p className="text-xs text-muted-foreground">Abhi koi sync activity nahi.</p>
@@ -258,9 +290,7 @@ export default function CloudSyncPage() {
             <div className="max-h-64 overflow-auto space-y-1">
               {logs.map((l, i) => (
                 <div key={`${l.t}-${i}`} className="flex gap-2 text-xs items-start">
-                  <span className="text-muted-foreground tabular-nums">
-                    {new Date(l.t).toLocaleTimeString()}
-                  </span>
+                  <span className="text-muted-foreground tabular-nums">{new Date(l.t).toLocaleTimeString()}</span>
                   <span
                     className={`font-bold uppercase w-12 shrink-0 ${
                       l.type === "error"

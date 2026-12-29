@@ -17,6 +17,7 @@ import NotFound from "./pages/NotFound";
 import { AuthProvider } from "./contexts/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import PwaRegistration from "./components/PwaRegistration";
+import CloudSyncBoot from "./components/CloudSyncBoot";
 
 const queryClient = new QueryClient();
 
@@ -28,6 +29,7 @@ const App = () => (
       <PwaRegistration />
       <HashRouter>
         <AuthProvider>
+          <CloudSyncBoot />
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<ProtectedRoute allow={["owner"]}><Index /></ProtectedRoute>} />

@@ -1,0 +1,13 @@
+.git/
+.env*
+.github/
+.cache/
+.turbo/
+coverage/
+*.map
+*.tsbuildinfo
+src/
+public/
+node_modules/
+firestore.rules
+firebase-blueprint.json
