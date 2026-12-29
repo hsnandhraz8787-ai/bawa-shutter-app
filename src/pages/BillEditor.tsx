@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -46,7 +47,10 @@ export default function BillEditor() {
   const validType: DocType = DOC_TYPES.some((d) => d.id === requestedType)
     ? (requestedType as DocType)
     : "tax_invoice";
+  const existingOnMount = Boolean(id && id !== "new" && getBill(id));
   const [bill, setBill] = useState<Bill>(() => (id && id !== "new" ? getBill(id) ?? newBill(validType) : newBill(validType)));
+  const isNewBillRef = useRef(!existingOnMount);
+  const billNoEditedRef = useRef(false);
   const [looking, setLooking] = useState(false);
   const [openCalc, setOpenCalc] = useState<string | null>(null);
   const [ewayOpen, setEwayOpen] = useState(false);
@@ -54,6 +58,15 @@ export default function BillEditor() {
   const totals = useMemo(() => calcBillTotals(bill), [bill]);
   const inter = isInterState(bill.partyGstin);
   const ewayRecommended = isEwayRecommended(bill);
+
+  useCloudRefresh(() => {
+    if (isNewBillRef.current && !billNoEditedRef.current) {
+      setBill((b) => {
+        const fresh = nextBillNo(b.docType);
+        return b.billNo === fresh ? b : { ...b, billNo: fresh };
+      });
+    }
+  });
 
   useEffect(() => {
     const st = gstinState(bill.partyGstin);
@@ -99,12 +112,15 @@ export default function BillEditor() {
     }
   };
 
-  const persist = (goBack = false) => {
+  const persist = (goBack = false): Bill | null => {
     if (!bill.partyName.trim()) {
       toast.error("Party ka naam likho — bina naam ke bill save nahi hoga");
-      return false;
+      return null;
     }
-    saveBill(bill);
+    const prevNo = bill.billNo;
+    const saved = saveBill(bill);
+    isNewBillRef.current = false;
+    setBill(saved);
     if (bill.partyGstin && bill.partyName) {
       saveParty({
         gstin: bill.partyGstin,
@@ -114,14 +130,19 @@ export default function BillEditor() {
         state: bill.placeOfSupply,
       });
     }
-    toast.success("Bill saved");
+    if (saved.billNo !== prevNo) {
+      toast.success(`Bill saved as No. ${saved.billNo} (previous number already used)`);
+    } else {
+      toast.success(`Bill No. ${saved.billNo} saved`);
+    }
     if (goBack) navigate("/billing");
-    return true;
+    return saved;
   };
 
   const saveAnd = async (fn: (b: Bill) => Promise<void>) => {
-    if (!persist()) return;
-    await fn(bill);
+    const saved = persist();
+    if (!saved) return;
+    await fn(saved);
   };
 
 
@@ -149,9 +170,10 @@ export default function BillEditor() {
                   type="button"
                   variant={bill.docType === d.id ? "default" : "outline"}
                   className="h-12 text-xs font-bold"
-                  onClick={() =>
-                    setBill((b) => (b.docType === d.id ? b : { ...b, docType: d.id, billNo: nextBillNo(d.id) }))
-                  }
+                  onClick={() => {
+                    billNoEditedRef.current = false;
+                    setBill((b) => (b.docType === d.id ? b : { ...b, docType: d.id, billNo: nextBillNo(d.id) }));
+                  }}
                 >
                   {d.short}
                 </Button>
@@ -160,7 +182,14 @@ export default function BillEditor() {
           </div>
           <div>
             <Label className="text-base font-bold">Bill Number</Label>
-            <Input className="h-14 text-lg mt-1.5" value={bill.billNo} onChange={(e) => set("billNo", e.target.value)} />
+            <Input
+              className="h-14 text-lg mt-1.5"
+              value={bill.billNo}
+              onChange={(e) => {
+                billNoEditedRef.current = true;
+                set("billNo", e.target.value);
+              }}
+            />
           </div>
           <div>
             <Label className="text-base font-bold">Bill Date</Label>

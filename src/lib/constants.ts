@@ -15,6 +15,9 @@ export const COMPANY = {
   },
 };
 
+export const OWNER_EMAIL = "hsnandhraz@gmail.com";
+export const OWNER_UID = "XExmruup2naOZYYBR1JBn5AIt413";
+
 export const DEFAULT_UPI_ID = "hsnandhraz-2@okhdfcbank";
 
 export const DEFAULT_SETTINGS = {
@@ -33,4 +36,6 @@ export const DEFAULT_SETTINGS = {
   defaultProduct: "rolling_shutter" as ProductType,
   upiId: DEFAULT_UPI_ID,
   pdfTheme: "classic_blue",
+  billStartNo: 194,
+  lastBillNo: 193,
 };

@@ -1,15 +1,30 @@
 import { ReactNode } from "react";
-import { Role } from "@/contexts/AuthContext";
+import { Navigate } from "react-router-dom";
+import { Role, useAuth } from "@/contexts/AuthContext";
 
 interface Props {
   children: ReactNode;
   allow: Role[];
 }
 
-// LOGIN TEMPORARILY DISABLED (user request).
-// Baad me wapas chalu karne ke liye AUTH_ENABLED = true kar dena.
-export const AUTH_ENABLED = false;
+export const AUTH_ENABLED = true;
 
-export default function ProtectedRoute({ children }: Props) {
+export default function ProtectedRoute({ children, allow }: Props) {
+  const { user, role, loading } = useAuth();
+
+  if (!AUTH_ENABLED) return <>{children}</>;
+
+  if (loading) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-background text-muted-foreground text-sm font-semibold">
+        Loading BAWA Shutter Manager…
+      </div>
+    );
+  }
+
+  if (!user || !role || !allow.includes(role)) {
+    return <Navigate to="/login" replace />;
+  }
+
   return <>{children}</>;
 }

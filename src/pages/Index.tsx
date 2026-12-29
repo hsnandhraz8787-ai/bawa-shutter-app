@@ -31,8 +31,9 @@ import {
   setActiveQuotationId,
   SavedQuotation,
 } from "@/lib/quotations";
-import { Plus, FileText, Share2, History, Settings, Download, Pencil, Palette, Receipt, Ruler, ClipboardCheck } from "lucide-react";
+import { Plus, FileText, Share2, History, Settings, Download, Pencil, Palette, Receipt, Ruler, ClipboardCheck, Cloud } from "lucide-react";
 import { confirmOrderFromQuotation } from "@/lib/orders";
+import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 
 function newShutter(): ShutterInput {
   return {
@@ -67,6 +68,14 @@ export default function Index() {
   const initial = useMemo(loadInitial, []);
   const [settings, setSettingsState] = useState(() => loadSettings());
   const [pricingSettings, setPricingSettings] = useState(() => initial?.settingsSnapshot ?? loadSettings());
+
+  useCloudRefresh(() => {
+    const latest = loadSettings();
+    setSettingsState(latest);
+    if (!initial?.settingsSnapshot) {
+      setPricingSettings(latest);
+    }
+  });
 
   const updatePdfTheme = (themeId: string) => {
     const updated = { ...settings, pdfTheme: themeId };
@@ -334,10 +343,13 @@ export default function Index() {
           </div>
         </div>
         <div className="flex gap-1">
-          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/saved")}>
+          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/cloud")} title="Cloud Sync & Backup">
+            <Cloud className="h-5 w-5" />
+          </Button>
+          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/saved")} title="Saved Quotations">
             <History className="h-6 w-6" />
           </Button>
-          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/settings")}>
+          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/settings")} title="Settings">
             <Settings className="h-6 w-6" />
           </Button>
         </div>

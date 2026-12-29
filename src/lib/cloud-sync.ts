@@ -69,7 +69,7 @@ export const SYNC_STATUS_EVENT = "bawa-cloud-status";
 export const SYNC_LOG_EVENT = "bawa-cloud-log";
 
 export function isCloudMode(): boolean {
-  return localStorage.getItem(CLOUD_MODE_KEY) === "1";
+  return localStorage.getItem(CLOUD_MODE_KEY) !== "0";
 }
 export function setCloudMode(on: boolean) {
   localStorage.setItem(CLOUD_MODE_KEY, on ? "1" : "0");
@@ -717,18 +717,23 @@ function hookNetwork() {
   });
 }
 
+let syncGen = 0;
+
 export async function startCloudSync() {
   hookNetwork();
   if (!isCloudMode()) return;
   const user = auth.currentUser;
   if (!user) return;
   stopCloudSync();
+  const gen = ++syncGen;
   ensureCreatedAtCacheOwner(user.uid);
 
   patchLocalStorage();
   if (navigator.onLine) await pullFromCloud();
+  if (gen !== syncGen || auth.currentUser?.uid !== user.uid) return;
   baseline = snapshot();
   await pushChanges();
+  if (gen !== syncGen || auth.currentUser?.uid !== user.uid) return;
 
   timer = window.setInterval(() => void pushChanges(), 4000);
 
@@ -736,6 +741,7 @@ export async function startCloudSync() {
   unsubSnapshot = onSnapshot(
     q,
     (snap) => {
+      if (gen !== syncGen) return;
       if (pushing) {
         pendingRealtimePull = true;
         return;
@@ -760,6 +766,7 @@ export async function startCloudSync() {
       setStatus({ lastSyncedAt: Date.now() });
     },
     (err) => {
+      if (gen !== syncGen) return;
       log("error", err.message);
       setStatus({ error: err.message });
     },
@@ -767,6 +774,7 @@ export async function startCloudSync() {
 }
 
 export function stopCloudSync() {
+  syncGen++;
   if (timer) window.clearInterval(timer);
   timer = undefined;
   if (unsubSnapshot) unsubSnapshot();

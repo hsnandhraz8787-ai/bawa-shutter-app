@@ -170,9 +170,9 @@ export default function CloudSyncPage() {
           </Button>
         </div>
 
-        {/* Step 1: Google Sign-In */}
+        {/* Step 1: Owner Sign-In */}
         <div className="rounded-2xl border-2 border-primary/30 bg-card p-4 space-y-3">
-          <p className="text-sm font-extrabold">Step 1 — Google Login (har phone/computer par)</p>
+          <p className="text-sm font-extrabold">Step 1 — Owner Login (har phone / laptop / iPad par)</p>
           {user ? (
             <div className="flex items-center gap-2">
               <ShieldCheck className="h-5 w-5 text-green-600 shrink-0" />

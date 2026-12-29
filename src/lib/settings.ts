@@ -15,6 +15,8 @@ export interface AppSettings {
   defaultProduct: ProductType;
   upiId: string;
   pdfTheme: string;
+  billStartNo: number;
+  lastBillNo?: number;
 }
 
 const STORAGE_KEY = "bawa_settings";
@@ -22,7 +24,16 @@ const STORAGE_KEY = "bawa_settings";
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      const start = Math.floor(Number(merged.billStartNo));
+      const last = Math.floor(Number(merged.lastBillNo));
+      return {
+        ...merged,
+        billStartNo: Number.isFinite(start) && start >= 1 ? start : DEFAULT_SETTINGS.billStartNo,
+        lastBillNo: Number.isFinite(last) && last >= 0 ? last : DEFAULT_SETTINGS.lastBillNo,
+      };
+    }
   } catch {}
   return { ...DEFAULT_SETTINGS };
 }

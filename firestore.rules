@@ -23,6 +23,10 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isOwner() {
+      return isAuthenticated() && request.auth.uid == 'XExmruup2naOZYYBR1JBn5AIt413';
+    }
+
     function hasRequiredFields(fields) {
       return request.resource.data.keys().hasAll(fields);
     }
@@ -82,16 +86,16 @@ service cloud.firestore {
     }
 
     match /records/{docId} {
-      allow get, list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
-      allow create: if isAuthenticated()
+      allow get, list: if isOwner() && resource.data.ownerId == request.auth.uid;
+      allow create: if isOwner()
         && isOwnerPrefixedDocId(docId)
         && request.resource.data.ownerId == request.auth.uid
         && isValidAppRecord(request.resource.data);
-      allow update: if isAuthenticated()
+      allow update: if isOwner()
         && resource.data.ownerId == request.auth.uid
         && areImmutableFieldsUnchanged(['ownerId', 'kind', 'recordId', 'createdAt'])
         && isValidAppRecord(request.resource.data);
-      allow delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow delete: if isOwner() && resource.data.ownerId == request.auth.uid;
     }
 
     match /{document=**} {

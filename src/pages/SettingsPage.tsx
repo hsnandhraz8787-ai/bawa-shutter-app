@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -6,20 +6,35 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { loadSettings, saveSettings, AppSettings } from "@/lib/settings";
+import { nextBillNo } from "@/lib/billing";
 import { PRODUCT_LIST, type ProductType } from "@/lib/products";
 import { PDF_THEMES } from "@/lib/pdf-themes";
-import { ArrowLeft, Save, LogOut, CloudUpload, Download } from "lucide-react";
+import { ArrowLeft, Save, LogOut, CloudUpload, Download, Hash, KeyRound } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/contexts/AuthContext";
 import { downloadBackup } from "@/lib/cloud-sync";
+import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 
 export default function SettingsPage() {
   const navigate = useNavigate();
-  const { user, username, signOut } = useAuth();
+  const { user, username, hasPasswordProvider, setOrUpdatePassword, signOut } = useAuth();
   const [s, setS] = useState<AppSettings>(loadSettings);
   const [labourRate, setLabourRate] = useState<number>(28);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const dirtyRef = useRef(false);
 
-  const set = (patch: Partial<AppSettings>) => setS((prev) => ({ ...prev, ...patch }));
+  const set = (patch: Partial<AppSettings>) => {
+    dirtyRef.current = true;
+    setS((prev) => ({ ...prev, ...patch }));
+  };
+
+  useCloudRefresh(() => {
+    if (!dirtyRef.current) {
+      setS(loadSettings());
+    }
+  });
 
   useEffect(() => {
     try {
@@ -30,14 +45,46 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const previewStart = Math.max(1, Math.floor(Number(s.billStartNo) || 194));
+  const previewNext = (() => {
+    const current = nextBillNo("tax_invoice");
+    const currentNum = parseInt(current, 10) || previewStart;
+    return Math.max(previewStart, currentNum);
+  })();
+
   const handleSave = () => {
-    saveSettings(s);
+    const cleanStart = Math.max(1, Math.floor(Number(s.billStartNo) || 194));
+    const nextSettings: AppSettings = { ...s, billStartNo: cleanStart };
+    saveSettings(nextSettings);
+    setS(nextSettings);
+    dirtyRef.current = false;
     try {
       localStorage.setItem("bawa_labour_rate", String(labourRate));
     } catch {
       // ignore storage errors
     }
-    toast.success("Settings saved!");
+    toast.success("Settings saved & synced!");
+  };
+
+  const handleSetPassword = async () => {
+    if (newPassword.length < 6) {
+      toast.error("Password kam se kam 6 characters ka hona chahiye.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      toast.error("Dono password match nahi kar rahe.");
+      return;
+    }
+    setPwdBusy(true);
+    const { error } = await setOrUpdatePassword(newPassword);
+    setPwdBusy(false);
+    if (error) {
+      toast.error(error);
+    } else {
+      setNewPassword("");
+      setConfirmPassword("");
+      toast.success("Email login password save ho gaya!");
+    }
   };
 
   return (
@@ -56,14 +103,38 @@ export default function SettingsPage() {
 
       <div className="max-w-lg md:max-w-3xl lg:max-w-5xl mx-auto px-4 mt-4 space-y-6">
         <Button variant="outline" className="w-full h-12 font-bold" onClick={() => navigate("/cloud")}>
-          <CloudUpload className="mr-2 h-4 w-4" /> Cloud Sync &amp; Google Login
+          <CloudUpload className="mr-2 h-4 w-4" /> Cloud Sync &amp; Backup
         </Button>
 
+        {/* Bill / Invoice Sequence */}
+        <div className="rounded-2xl border-2 border-primary/30 bg-card p-4 space-y-3">
+          <div className="flex items-center gap-2 text-primary">
+            <Hash className="h-4 w-4" />
+            <p className="text-sm font-extrabold">Bill / Invoice Numbering</p>
+          </div>
+          <div>
+            <Label htmlFor="bill-start-no" className="text-sm font-semibold">Starting Bill Number</Label>
+            <Input
+              id="bill-start-no"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              className="h-12 text-lg mt-1 font-bold"
+              value={s.billStartNo || ""}
+              onChange={(e) => set({ billStartNo: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+            />
+            <p className="text-xs text-muted-foreground mt-1.5">
+              Next Tax Invoice No.: <b className="text-primary">{previewNext}</b> (sequence kabhi break ya repeat nahi hoga — bill delete karne par bhi).
+            </p>
+          </div>
+        </div>
+
+        {/* Account & Backup */}
         <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
           <div>
             <p className="text-sm font-extrabold">Backup &amp; Account</p>
             <p className="text-xs text-muted-foreground">
-              {user ? `Google signed in: ${username}` : "Cloud Sync ke liye upar Cloud Sync & Google Login kholo"}
+              {user ? `Signed in as owner: ${username}` : "Not signed in"}
             </p>
           </div>
           <Button
@@ -76,7 +147,46 @@ export default function SettingsPage() {
           >
             <Download className="mr-2 h-4 w-4" /> Download Full Backup (JSON)
           </Button>
+          {user && (
+            <Button variant="ghost" className="w-full h-10 text-destructive font-semibold" onClick={() => void signOut()}>
+              <LogOut className="mr-2 h-4 w-4" /> Sign Out
+            </Button>
+          )}
         </div>
+
+        {/* Set / Change Email Login Password */}
+        {user && (
+          <div className="rounded-2xl border-2 border-border bg-card p-4 space-y-3">
+            <div className="flex items-center gap-2 text-primary">
+              <KeyRound className="h-4 w-4" />
+              <p className="text-sm font-extrabold">
+                {hasPasswordProvider ? "Change Login Password" : "Set Email Login Password"}
+              </p>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {hasPasswordProvider
+                ? "Apna email login password yahan se badal sakte ho."
+                : "Email + Password se login karne ke liye yahan apna naya password set karo."}
+            </p>
+            <Input
+              type="password"
+              placeholder="New password (min 6 characters)"
+              className="h-11 text-base"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+            />
+            <Input
+              type="password"
+              placeholder="Confirm new password"
+              className="h-11 text-base"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+            />
+            <Button variant="outline" className="w-full h-11 font-bold" disabled={pwdBusy} onClick={() => void handleSetPassword()}>
+              {pwdBusy ? "Saving…" : hasPasswordProvider ? "Update Password" : "Set Password"}
+            </Button>
+          </div>
+        )}
 
         <div>
           <Label className="text-sm font-semibold">Default Product</Label>

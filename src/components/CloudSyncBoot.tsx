@@ -1,17 +1,22 @@
 import { useEffect } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "@/lib/firebase";
+import { OWNER_EMAIL } from "@/lib/constants";
 import { startCloudSync, stopCloudSync } from "@/lib/cloud-sync";
 
-/** Starts real-time Firestore mirroring whenever Cloud Mode is ON and Google user is signed in. */
+function isOwner(email?: string | null): boolean {
+  return !!email && email.toLowerCase() === OWNER_EMAIL.toLowerCase();
+}
+
+/** Starts real-time Firestore mirroring automatically whenever the owner is signed in. */
 export default function CloudSyncBoot() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
-      if (user) void startCloudSync();
+      if (user && isOwner(user.email)) void startCloudSync();
       else stopCloudSync();
     });
     const onVisible = () => {
-      if (document.visibilityState === "visible" && auth.currentUser) {
+      if (document.visibilityState === "visible" && auth.currentUser && isOwner(auth.currentUser.email)) {
         void startCloudSync();
       }
     };

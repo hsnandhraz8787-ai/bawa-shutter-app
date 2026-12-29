@@ -283,13 +283,44 @@ export function loadBills(): Bill[] {
   return [];
 }
 
-export function saveBill(bill: Bill) {
+export function saveBill(bill: Bill): Bill {
   const all = loadBills();
+  const trash = loadTrash();
   const idx = all.findIndex((b) => b.id === bill.id);
-  const next = { ...bill, updatedAt: new Date().toISOString() };
+  const docType: DocType = bill.docType || "tax_invoice";
+  let billNo = (bill.billNo || "").trim();
+
+  if (idx < 0 && docType === "tax_invoice") {
+    const num = extractBillNumber(billNo);
+    const existingNums = new Set(
+      [...all, ...trash]
+        .filter((b) => (b.docType || "tax_invoice") === "tax_invoice")
+        .map((b) => extractBillNumber(b.billNo))
+        .filter((n) => n > 0),
+    );
+    if (!billNo || num <= 0 || existingNums.has(num)) {
+      billNo = nextBillNo("tax_invoice");
+    }
+  } else if (!billNo) {
+    billNo = nextBillNo(docType);
+  }
+
+  const next = { ...bill, docType, billNo, updatedAt: new Date().toISOString() };
   if (idx >= 0) all[idx] = next;
   else all.unshift(next);
   localStorage.setItem(BILLS_KEY, JSON.stringify(all));
+
+  if (docType === "tax_invoice") {
+    const savedNum = extractBillNumber(next.billNo);
+    if (savedNum > 0) {
+      const cfg = loadSettings();
+      if (savedNum > (cfg.lastBillNo || 0)) {
+        saveSettings({ ...cfg, lastBillNo: savedNum });
+      }
+    }
+  }
+
+  return next;
 }
 
 /* ---------------- recycle bin ---------------- */
@@ -373,7 +404,7 @@ export function convertToTaxInvoice(id: string): Bill | null {
 
 
 /** Separate running series per document type. */
-export const BILL_START_NO = 141;
+export const BILL_START_NO = 194;
 
 export const DOC_SERIES: Record<DocType, { prefix: string; start: number }> = {
   tax_invoice: { prefix: "", start: BILL_START_NO },
@@ -381,14 +412,28 @@ export const DOC_SERIES: Record<DocType, { prefix: string; start: number }> = {
   delivery_challan: { prefix: "DC-", start: 1 },
 };
 
-/** Next number for a given document type — each series counts independently. */
+/** Extract trailing numeric sequence from a bill number (e.g. "194" or "INV-194" -> 194). */
+export function extractBillNumber(billNo?: string): number {
+  const m = /(\d+)\s*$/.exec((billNo || "").trim());
+  if (!m) return 0;
+  const n = parseInt(m[1], 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** Next number for a given document type — sequence never breaks or repeats. */
 export function nextBillNo(docType: DocType = "tax_invoice"): string {
   const { prefix, start } = DOC_SERIES[docType];
   const all = [...loadBills(), ...loadTrash()].filter((b) => (b.docType || "tax_invoice") === docType);
   let max = 0;
   for (const b of all) {
-    const m = /(\d+)\s*$/.exec(b.billNo || "");
-    if (m) max = Math.max(max, parseInt(m[1], 10));
+    max = Math.max(max, extractBillNumber(b.billNo));
+  }
+  if (docType === "tax_invoice") {
+    const cfg = loadSettings();
+    const configuredStart = Math.max(1, Math.floor(Number(cfg.billStartNo) || start));
+    const lastRecorded = Math.max(0, Math.floor(Number(cfg.lastBillNo) || 0));
+    max = Math.max(max, lastRecorded);
+    return `${prefix}${Math.max(configuredStart, max + 1)}`;
   }
   return `${prefix}${max === 0 ? start : max + 1}`;
 }
@@ -463,7 +508,7 @@ import type { SavedQuotation } from "./quotations";
 import { calcShutter, calcShutterLineTotal, getShutterCount } from "./calculation";
 import { createAreaPricingItem, emptyAreaPricing, isAreaPricedProduct } from "./area-pricing";
 import { getProductConfig } from "./products";
-import { loadSettings } from "./settings";
+import { loadSettings, saveSettings } from "./settings";
 import { parseMoney } from "./utils";
 
 const SHUTTER_HSN = "83024190";
