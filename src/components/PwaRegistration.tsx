@@ -16,7 +16,42 @@ function registerAppWorker() {
   if (!canRegisterAppWorker(window.location.hostname, import.meta.env.PROD, isEmbedded, disabled)) {
     return;
   }
-  void navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => undefined);
+
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloaded = false;
+
+  const reloadOnce = () => {
+    if (hadController && !reloaded) {
+      reloaded = true;
+      window.location.reload();
+    }
+  };
+
+  navigator.serviceWorker.addEventListener("controllerchange", reloadOnce);
+
+  void navigator.serviceWorker
+    .register("./sw.js", { scope: "./", updateViaCache: "none" })
+    .then((reg) => {
+      if (reg.waiting) {
+        reg.waiting.postMessage({ type: "SKIP_WAITING" });
+      }
+      reg.addEventListener("updatefound", () => {
+        const installing = reg.installing;
+        if (!installing) return;
+        installing.addEventListener("statechange", () => {
+          if (installing.state === "installed" && navigator.serviceWorker.controller) {
+            installing.postMessage({ type: "SKIP_WAITING" });
+          }
+        });
+      });
+      void reg.update().catch(() => undefined);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          void reg.update().catch(() => undefined);
+        }
+      });
+    })
+    .catch(() => undefined);
 }
 
 export default function PwaRegistration() {

@@ -34,12 +34,17 @@ const server = http.createServer((req, res) => {
   }
 
   const ext = path.extname(filePath).toLowerCase();
+  const baseName = path.basename(filePath);
+  const noCache =
+    ext === ".html" ||
+    baseName === "sw.js" ||
+    baseName.startsWith("workbox-") ||
+    ext === ".webmanifest";
   const headers = {
     "Content-Type": MIME[ext] || "application/octet-stream",
-    "Cache-Control":
-      ext === ".html" || path.basename(filePath) === "sw.js" || ext === ".webmanifest"
-        ? "no-cache"
-        : "public, max-age=31536000, immutable",
+    "Cache-Control": noCache
+      ? "no-cache, no-store, must-revalidate"
+      : "public, max-age=31536000, immutable",
     "X-Content-Type-Options": "nosniff",
   };
   res.writeHead(200, headers);
