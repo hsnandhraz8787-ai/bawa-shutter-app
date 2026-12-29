@@ -12,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ArrowLeft, Plus, Receipt, Trash2, Download, Share2, Search, RotateCcw, ShieldAlert, Eye, Percent } from "lucide-react";
+import { ArrowLeft, Plus, Receipt, Trash2, Download, Share2, Search, RotateCcw, ShieldAlert, Eye, Percent, Truck } from "lucide-react";
 import {
   loadBills,
   deleteBill,
@@ -29,9 +29,11 @@ import {
   type Bill,
 } from "@/lib/billing";
 import { downloadBillPdf, shareBillPdf, viewBillPdf, shareBillsPdf } from "@/lib/bill-pdf";
+import { isEwayRecommended } from "@/lib/eway-bill";
 import { monthKey, monthLabel } from "@/lib/purchases";
 import { formatDateIN } from "@/lib/utils";
 import PartyPicker from "@/components/PartyPicker";
+import EwayBillDialog from "@/components/EwayBillDialog";
 import { newBill, saveBill } from "@/lib/billing";
 
 type PendingAction = { type: "trash" | "purge"; id: string; label: string } | null;
@@ -44,6 +46,7 @@ export default function BillingPage() {
   const [tab, setTab] = useState<DocType | "bin">("tax_invoice");
   const [pending, setPending] = useState<PendingAction>(null);
   const [pwd, setPwd] = useState("");
+  const [ewayBill, setEwayBill] = useState<Bill | null>(null);
   useCloudRefresh(() => { setBills(loadBills()); setTrash(loadTrash()); });
 
   const filtered = useMemo(() => {
@@ -252,6 +255,11 @@ export default function BillingPage() {
                       {tab !== "bin" && b.partyGstin && (
                         <p className="text-xs text-muted-foreground">{b.partyGstin}</p>
                       )}
+                      {tab !== "bin" && (b.docType || "tax_invoice") !== "proforma" && isEwayRecommended(b) && (
+                        <span className="inline-flex items-center gap-1 mt-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                          <Truck className="h-3 w-3" /> E-Way ₹50k+
+                        </span>
+                      )}
                     </div>
                     <p className="text-lg font-extrabold text-primary shrink-0">
                       ₹{t.grandTotal.toLocaleString("en-IN")}
@@ -263,6 +271,19 @@ export default function BillingPage() {
                       <Button className="w-full h-12 font-bold" onClick={() => viewBillPdf(b)}>
                         <Eye className="mr-2 h-5 w-5" /> View
                       </Button>
+                      {(b.docType || "tax_invoice") !== "proforma" && (
+                        <Button
+                          variant="outline"
+                          className={
+                            isEwayRecommended(b)
+                              ? "w-full h-12 font-bold border-amber-500/70 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/60"
+                              : "w-full h-12 font-bold"
+                          }
+                          onClick={() => setEwayBill(b)}
+                        >
+                          <Truck className="mr-2 h-5 w-5" /> E-Way Bill
+                        </Button>
+                      )}
                       {(b.docType || "tax_invoice") === "proforma" && (
                         <Button
                           variant="secondary"
@@ -348,6 +369,8 @@ export default function BillingPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <EwayBillDialog bill={ewayBill} open={!!ewayBill} onOpenChange={(o) => !o && setEwayBill(null)} />
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { ArrowLeft, Download, Plus, Save, Share2, Trash2, Search, Calculator } from "lucide-react";
+import { ArrowLeft, Download, Plus, Save, Share2, Trash2, Search, Calculator, Truck } from "lucide-react";
 import {
   BILL_UNITS,
   areaSqFt,
@@ -32,7 +32,9 @@ import {
   type DocType,
 } from "@/lib/billing";
 import { downloadBillPdf, shareBillPdf } from "@/lib/bill-pdf";
+import { isEwayRecommended } from "@/lib/eway-bill";
 import PartyPicker from "@/components/PartyPicker";
+import EwayBillDialog from "@/components/EwayBillDialog";
 
 const GST_RATES = [0, 5, 12, 18, 28];
 
@@ -47,9 +49,11 @@ export default function BillEditor() {
   const [bill, setBill] = useState<Bill>(() => (id && id !== "new" ? getBill(id) ?? newBill(validType) : newBill(validType)));
   const [looking, setLooking] = useState(false);
   const [openCalc, setOpenCalc] = useState<string | null>(null);
+  const [ewayOpen, setEwayOpen] = useState(false);
 
   const totals = useMemo(() => calcBillTotals(bill), [bill]);
   const inter = isInterState(bill.partyGstin);
+  const ewayRecommended = isEwayRecommended(bill);
 
   useEffect(() => {
     const st = gstinState(bill.partyGstin);
@@ -412,11 +416,32 @@ export default function BillEditor() {
             <Share2 className="mr-2 h-5 w-5" /> Share
           </Button>
         </div>
+        {bill.docType !== "proforma" && (
+          <Button
+            type="button"
+            variant="outline"
+            className={
+              ewayRecommended
+                ? "w-full h-14 text-base font-bold border-amber-500/70 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-950/60"
+                : "w-full h-14 text-base font-bold"
+            }
+            onClick={() => setEwayOpen(true)}
+          >
+            <Truck className="mr-2 h-5 w-5" /> E-Way Bill (JSON / Portal)
+            {ewayRecommended && (
+              <span className="ml-2 rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-extrabold">
+                ₹50k+
+              </span>
+            )}
+          </Button>
+        )}
         <Button variant="secondary" className="w-full h-14 text-base font-bold" onClick={() => persist(true)}>
           <Save className="mr-2 h-5 w-5" /> Save Bill
         </Button>
 
       </main>
+
+      <EwayBillDialog bill={bill} open={ewayOpen} onOpenChange={setEwayOpen} />
     </div>
   );
 }
