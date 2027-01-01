@@ -34,7 +34,7 @@ export default function BottomNav() {
               <span
                 className={cn(
                   "flex items-center justify-center h-7 w-11 rounded-full transition-colors",
-                  active && "bg-primary/12",
+                  active && "bg-primary/10",
                 )}
               >
                 <Icon className="h-5 w-5" />

@@ -65,6 +65,10 @@ export default function CustomersPage() {
   useCloudRefresh(() => setCustomers(buildCrmCustomers()));
 
   useEffect(() => {
+    const f = searchParams.get("filter");
+    if (f && FILTERS.some((x) => x.id === f)) {
+      setFilter(f as FilterId);
+    }
     if (searchParams.get("add") === "1") {
       setDraft(emptyParty());
       setAddOpen(true);

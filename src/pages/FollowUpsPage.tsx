@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 import { toast } from "sonner";
@@ -53,6 +53,13 @@ export default function FollowUpsPage() {
   const [tab, setTab] = useState<MainTab>(() =>
     searchParams.get("tab") === "quotes" ? "quotes" : "payments",
   );
+
+  useEffect(() => {
+    const next = searchParams.get("tab");
+    if (next === "payments" || next === "quotes") {
+      setTab(next);
+    }
+  }, [searchParams]);
   const [quoteFilter, setQuoteFilter] = useState<QuoteFilter>("due");
   const [query, setQuery] = useState("");
   const [customers, setCustomers] = useState(() => buildCrmCustomers());

@@ -70,7 +70,11 @@ export default function SiteMeasurementsPage() {
 
   // Auto-save: draft har keystroke par, named site file me (debounced)
   useEffect(() => {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch {
+      // ignore storage quota errors on draft
+    }
     if (!draft.siteName.trim()) return; // naam compulsory
     const t = setTimeout(() => {
       saveSite(draft);

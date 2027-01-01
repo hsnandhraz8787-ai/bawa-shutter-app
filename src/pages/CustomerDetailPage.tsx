@@ -377,20 +377,32 @@ export default function CustomerDetailPage() {
           </div>
 
           <div className="grid grid-cols-3 gap-2">
-            <Button asChild variant="outline" className="h-10 text-xs font-bold" disabled={!customer.phone}>
-              <a href={customer.phone ? `tel:+91${customer.phone}` : undefined}>
-                <Phone className="mr-1.5 h-4 w-4 text-primary" /> Call
-              </a>
-            </Button>
-            <Button asChild variant="outline" className="h-10 text-xs font-bold" disabled={!customer.phone}>
-              <a
-                href={customer.phone ? `https://wa.me/91${customer.phone}` : undefined}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <MessageCircle className="mr-1.5 h-4 w-4 text-emerald-600" /> WhatsApp
-              </a>
-            </Button>
+            {buildCallHref(customer.phone) ? (
+              <Button asChild variant="outline" className="h-10 text-xs font-bold">
+                <a href={buildCallHref(customer.phone)!}>
+                  <Phone className="mr-1.5 h-4 w-4 text-primary" /> Call
+                </a>
+              </Button>
+            ) : (
+              <Button variant="outline" className="h-10 text-xs font-bold" disabled>
+                <Phone className="mr-1.5 h-4 w-4" /> Call
+              </Button>
+            )}
+            {customer.phone ? (
+              <Button asChild variant="outline" className="h-10 text-xs font-bold">
+                <a
+                  href={buildWhatsAppHref(customer.phone)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <MessageCircle className="mr-1.5 h-4 w-4 text-emerald-600" /> WhatsApp
+                </a>
+              </Button>
+            ) : (
+              <Button variant="outline" className="h-10 text-xs font-bold" disabled>
+                <MessageCircle className="mr-1.5 h-4 w-4" /> WhatsApp
+              </Button>
+            )}
             <Button variant="outline" className="h-10 text-xs font-bold" onClick={shareSummary}>
               <Share2 className="mr-1.5 h-4 w-4" /> Ledger
             </Button>

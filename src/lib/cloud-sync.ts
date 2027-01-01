@@ -388,18 +388,18 @@ function applyCloudRows(rows: CloudRow[]): number {
   });
 
   let pulled = 0;
-  const pendingKeys = new Set([
-    ...loadPendingUpserts().map((row) => syncKey(row.kind, row.record_id)),
-    ...loadPendingDeletes().map((row) => syncKey(row.kind, row.record_id)),
-  ]);
+  const pendingUpsertsMap = new Map(loadPendingUpserts().map((row) => [syncKey(row.kind, row.record_id), row]));
+  const pendingDeletesMap = new Map(loadPendingDeletes().map((row) => [syncKey(row.kind, row.record_id), row]));
+  const pendingKeys = new Set([...pendingUpsertsMap.keys(), ...pendingDeletesMap.keys()]);
+  let queuedLocalAhead = 0;
 
   applyingCloud = true;
   try {
     for (const d of KINDS) {
       const kindRows = byKind.get(d.kind) || [];
-      if (!kindRows.length) continue;
 
       if (d.type === "single") {
+        if (!kindRows.length) continue;
         const key = syncKey(d.kind, d.key);
         if (pendingKeys.has(key)) continue;
         const live = kindRows.find((r) => !r.isDeleted);
@@ -422,7 +422,10 @@ function applyCloudRows(rows: CloudRow[]): number {
       const local = readList(d.key);
       const map = new Map<string, Record<string, unknown>>();
       local.forEach((r, i) => map.set(recordId(d.kind, r, i), r));
+      const cloudSeen = new Map<string, CloudRow>();
+
       kindRows.forEach((row) => {
+        cloudSeen.set(row.recordId, row);
         const key = syncKey(d.kind, row.recordId);
         if (pendingKeys.has(key)) return;
         if (row.isDeleted) {
@@ -432,17 +435,44 @@ function applyCloudRows(rows: CloudRow[]): number {
         try {
           const cloud = JSON.parse(row.payloadJson) as Record<string, unknown>;
           const prev = map.get(row.recordId);
-          if (!prev || stamp(cloud) >= stamp(prev)) map.set(row.recordId, cloud);
+          if (!prev || stamp(cloud) >= stamp(prev)) {
+            map.set(row.recordId, cloud);
+          } else if (stamp(prev) > stamp(cloud)) {
+            // Preserve newer offline edit and queue it to push back to Firestore
+            pendingUpsertsMap.set(key, { kind: d.kind, record_id: row.recordId, data: prev });
+            queuedLocalAhead++;
+          }
           pulled++;
         } catch {
           // ignore malformed JSON
         }
       });
+
+      // Queue any local collection record that was created offline and doesn't exist in cloud yet
+      if (rows.length > 0) {
+        map.forEach((localRec, recId) => {
+          const key = syncKey(d.kind, recId);
+          if (pendingKeys.has(key) || cloudSeen.has(recId)) return;
+          pendingUpsertsMap.set(key, { kind: d.kind, record_id: recId, data: localRec });
+          queuedLocalAhead++;
+        });
+      }
+
       const merged = [...map.values()].sort((a, b) => stamp(b) - stamp(a));
-      localStorage.setItem(d.key, JSON.stringify(merged));
+      try {
+        localStorage.setItem(d.key, JSON.stringify(merged));
+      } catch {
+        // ignore quota errors
+      }
     }
   } finally {
     applyingCloud = false;
+  }
+
+  if (queuedLocalAhead > 0) {
+    savePendingUpserts([...pendingUpsertsMap.values()]);
+    setStatus({ pending: pendingUpsertsMap.size + pendingDeletesMap.size, online: navigator.onLine });
+    log("queue", `Queued ${queuedLocalAhead} offline local records to sync`);
   }
 
   window.dispatchEvent(new CustomEvent(SYNC_EVENT));
@@ -531,7 +561,11 @@ function parseSyncKey(key: string): { kind: string; record_id: string } {
   return { kind: key.slice(0, divider), record_id: key.slice(divider + 1) };
 }
 
+let memPendingDeletes: { kind: string; record_id: string }[] | null = null;
+let memPendingUpserts: PendingUpsert[] | null = null;
+
 function loadPendingDeletes(): { kind: string; record_id: string }[] {
+  if (memPendingDeletes) return memPendingDeletes;
   try {
     const v = JSON.parse(localStorage.getItem(PENDING_DEL_KEY) || "[]");
     return Array.isArray(v) ? v : [];
@@ -540,15 +574,17 @@ function loadPendingDeletes(): { kind: string; record_id: string }[] {
   }
 }
 function savePendingDeletes(list: { kind: string; record_id: string }[]) {
+  const dedup = [...new Map(list.map((r) => [syncKey(r.kind, r.record_id), r])).values()];
   try {
-    const map = new Map(list.map((r) => [syncKey(r.kind, r.record_id), r]));
-    localStorage.setItem(PENDING_DEL_KEY, JSON.stringify([...map.values()]));
+    localStorage.setItem(PENDING_DEL_KEY, JSON.stringify(dedup));
+    memPendingDeletes = null;
   } catch {
-    // ignore storage errors
+    memPendingDeletes = dedup;
   }
 }
 
 function loadPendingUpserts(): PendingUpsert[] {
+  if (memPendingUpserts) return memPendingUpserts;
   try {
     const v = JSON.parse(localStorage.getItem(PENDING_UPSERT_KEY) || "[]");
     return Array.isArray(v) ? v : [];
@@ -557,11 +593,12 @@ function loadPendingUpserts(): PendingUpsert[] {
   }
 }
 function savePendingUpserts(list: PendingUpsert[]) {
+  const dedup = [...new Map(list.map((r) => [syncKey(r.kind, r.record_id), r])).values()];
   try {
-    const map = new Map(list.map((r) => [syncKey(r.kind, r.record_id), r]));
-    localStorage.setItem(PENDING_UPSERT_KEY, JSON.stringify([...map.values()]));
+    localStorage.setItem(PENDING_UPSERT_KEY, JSON.stringify(dedup));
+    memPendingUpserts = null;
   } catch {
-    // ignore storage errors
+    memPendingUpserts = dedup;
   }
 }
 
@@ -677,14 +714,20 @@ async function pushChanges() {
   }
 }
 
+let syncSoonTimer: number | undefined;
+
 export function syncSoon() {
   if (!isCloudMode() || !baseline) return;
-  queueLocalChanges(snapshot());
-  if (navigator.onLine) window.setTimeout(() => void pushChanges(), 300);
+  if (syncSoonTimer) window.clearTimeout(syncSoonTimer);
+  syncSoonTimer = window.setTimeout(() => {
+    syncSoonTimer = undefined;
+    queueLocalChanges(snapshot());
+    if (navigator.onLine) void pushChanges();
+  }, 700);
 }
 
 let patched = false;
-function patchLocalStorage() {
+export function patchLocalStorage() {
   if (patched) return;
   patched = true;
   const orig = localStorage.setItem.bind(localStorage);
@@ -699,6 +742,10 @@ function patchLocalStorage() {
     origRemove(k);
     if (isData(k) && !applyingCloud) syncSoon();
   };
+  const initialPending = loadPendingUpserts().length + loadPendingDeletes().length;
+  if (initialPending > 0) {
+    setStatus({ pending: initialPending, online: navigator.onLine });
+  }
 }
 
 let netHooked = false;

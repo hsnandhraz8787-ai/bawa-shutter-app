@@ -109,7 +109,7 @@ export default function PartyPicker({ onSelect, prefill, label = "Party", classN
               <div>
                 <Label className="text-sm font-bold">Party Name</Label>
                 <Input
-                  className="h-13 text-base mt-1"
+                  className="h-12 text-base mt-1"
                   placeholder="Company / person name"
                   value={draft.name}
                   onChange={(e) => setDraft({ ...draft, name: e.target.value })}
@@ -118,7 +118,7 @@ export default function PartyPicker({ onSelect, prefill, label = "Party", classN
               <div>
                 <Label className="text-sm font-bold">GST Number (optional)</Label>
                 <Input
-                  className="h-13 text-base mt-1 uppercase"
+                  className="h-12 text-base mt-1 uppercase"
                   placeholder="03ABCDE1234F1Z5"
                   maxLength={15}
                   value={draft.gstin}
@@ -133,7 +133,7 @@ export default function PartyPicker({ onSelect, prefill, label = "Party", classN
               <div>
                 <Label className="text-sm font-bold">Phone</Label>
                 <Input
-                  className="h-13 text-base mt-1"
+                  className="h-12 text-base mt-1"
                   inputMode="numeric"
                   maxLength={10}
                   value={draft.phone || ""}

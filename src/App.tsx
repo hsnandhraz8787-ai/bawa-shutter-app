@@ -23,16 +23,18 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import PwaRegistration from "./components/PwaRegistration";
 import CloudSyncBoot from "./components/CloudSyncBoot";
 import AppShell from "./components/AppShell";
+import ErrorBoundary from "./components/ErrorBoundary";
 
 const queryClient = new QueryClient();
 
 const App = () => (
-  <QueryClientProvider client={queryClient}>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <PwaRegistration />
-      <HashRouter>
+  <ErrorBoundary>
+    <QueryClientProvider client={queryClient}>
+      <TooltipProvider>
+        <Toaster />
+        <Sonner />
+        <PwaRegistration />
+        <HashRouter>
         <AuthProvider>
           <CloudSyncBoot />
           <Routes>
@@ -54,8 +56,9 @@ const App = () => (
           </Routes>
         </AuthProvider>
       </HashRouter>
-    </TooltipProvider>
-  </QueryClientProvider>
+      </TooltipProvider>
+    </QueryClientProvider>
+  </ErrorBoundary>
 );
 
 export default App;

@@ -199,9 +199,9 @@ export default function GstSummaryPage() {
           className="hidden"
           onChange={(e) => onFiles(Array.from(e.target.files || []))}
         />
-        <Button className="w-full h-14 text-base font-bold" disabled={scanning} onClick={() => fileRef.current?.click()}>
-          {scanning ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Upload className="mr-2 h-5 w-5" />}
-          {scanning ? "Bills scan ho rahe hain..." : "Purchase Bills Upload (multiple auto scan)"}
+        <Button className="w-full min-h-14 py-2 text-sm sm:text-base font-bold whitespace-normal text-center leading-tight" disabled={scanning} onClick={() => fileRef.current?.click()}>
+          {scanning ? <Loader2 className="mr-2 h-5 w-5 shrink-0 animate-spin" /> : <Upload className="mr-2 h-5 w-5 shrink-0" />}
+          <span>{scanning ? "Bills scan ho rahe hain..." : "Purchase Bills Upload (multiple auto scan)"}</span>
         </Button>
         <Button variant="outline" className="w-full h-12 font-semibold" onClick={() => setEdit(newPurchase())}>
           <Plus className="mr-2 h-4 w-4" /> Manually purchase bill add karo

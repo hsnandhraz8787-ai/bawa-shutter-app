@@ -31,7 +31,7 @@ import {
   setActiveQuotationId,
   SavedQuotation,
 } from "@/lib/quotations";
-import { ArrowLeft, Plus, FileText, Share2, History, Settings, Download, Pencil, Palette, Cloud } from "lucide-react";
+import { ArrowLeft, ClipboardCheck, Plus, FileText, Share2, History, Settings, Download, Pencil, Palette, Cloud } from "lucide-react";
 import { confirmOrderFromQuotation } from "@/lib/orders";
 import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 
@@ -161,7 +161,11 @@ export default function Index() {
 
   useEffect(() => {
     const draft = { id: quotationId, quotationNo, customerName, customerPhone, billingAddress, siteAddress, productType, shutters, customItems, areaPricingByProduct, customDetails, customPaymentTerms, materialOverridesList, netAfterDiscountStr, discountNote, settingsSnapshot: pricingSettings, createdAt: initial?.createdAt };
-    localStorage.setItem("bawa_draft", JSON.stringify(draft));
+    try {
+      localStorage.setItem("bawa_draft", JSON.stringify(draft));
+    } catch {
+      // ignore storage quota errors so editing never crashes
+    }
   }, [quotationId, quotationNo, customerName, customerPhone, billingAddress, siteAddress, productType, shutters, customItems, areaPricingByProduct, customDetails, customPaymentTerms, materialOverridesList, netAfterDiscountStr, discountNote, pricingSettings, initial?.createdAt]);
 
 

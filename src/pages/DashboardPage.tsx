@@ -29,6 +29,7 @@ import {
   buildCallHref,
   buildCrmCustomers,
   buildPaymentReminderMessage,
+  buildQuotationFollowUpMessage,
   buildWhatsAppHref,
   getCrmDashboardStats,
   getQuotationFollowUps,
@@ -531,8 +532,16 @@ export default function DashboardPage() {
                       <Button
                         size="icon"
                         className="h-9 w-9 bg-[hsl(142,70%,32%)] hover:bg-[hsl(142,70%,27%)] text-white"
-                        onClick={() => navigate("/followups?tab=quotes")}
-                        aria-label="Open follow-ups"
+                        onClick={() => {
+                          window.open(
+                            buildWhatsAppHref(item.phone, buildQuotationFollowUpMessage(item.quotation)),
+                            "_blank",
+                            "noopener,noreferrer",
+                          );
+                          toast.success(`WhatsApp follow-up khul gaya — ${item.quotation.customerName || "Customer"}`);
+                        }}
+                        aria-label="Send WhatsApp follow-up"
+                        title="Send WhatsApp follow-up"
                       >
                         <MessageCircle className="h-4 w-4" />
                       </Button>
