@@ -114,7 +114,7 @@ export default function SavedQuotations() {
 
   const handleEdit = (id: string) => {
     setActiveQuotationId(id);
-    navigate("/");
+    navigate("/quote");
   };
 
   return (

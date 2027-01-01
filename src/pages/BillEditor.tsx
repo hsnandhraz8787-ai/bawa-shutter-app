@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 import { Button } from "@/components/ui/button";
@@ -41,14 +41,18 @@ const GST_RATES = [0, 5, 12, 18, 28];
 
 export default function BillEditor() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const requestedType = searchParams.get("type");
   const validType: DocType = DOC_TYPES.some((d) => d.id === requestedType)
     ? (requestedType as DocType)
     : "tax_invoice";
+  const prefillBill = (location.state as { prefillBill?: Bill } | null)?.prefillBill;
   const existingOnMount = Boolean(id && id !== "new" && getBill(id));
-  const [bill, setBill] = useState<Bill>(() => (id && id !== "new" ? getBill(id) ?? newBill(validType) : newBill(validType)));
+  const [bill, setBill] = useState<Bill>(() =>
+    id && id !== "new" ? getBill(id) ?? newBill(validType) : prefillBill ?? newBill(validType),
+  );
   const isNewBillRef = useRef(!existingOnMount);
   const billNoEditedRef = useRef(false);
   const [looking, setLooking] = useState(false);

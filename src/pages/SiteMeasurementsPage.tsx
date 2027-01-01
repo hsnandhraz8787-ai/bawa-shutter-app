@@ -127,7 +127,7 @@ export default function SiteMeasurementsPage() {
 
     setActiveQuotationId(null);
     toast.success("Quotation ban gayi — size load ho gaye");
-    navigate("/");
+    navigate("/quote");
   };
 
   const handleSave = () => {

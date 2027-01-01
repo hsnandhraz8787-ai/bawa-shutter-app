@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { toast } from "sonner";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,7 +31,7 @@ import {
   setActiveQuotationId,
   SavedQuotation,
 } from "@/lib/quotations";
-import { Plus, FileText, Share2, History, Settings, Download, Pencil, Palette, Receipt, Ruler, ClipboardCheck, Cloud } from "lucide-react";
+import { ArrowLeft, Plus, FileText, Share2, History, Settings, Download, Pencil, Palette, Cloud } from "lucide-react";
 import { confirmOrderFromQuotation } from "@/lib/orders";
 import { useCloudRefresh } from "@/hooks/use-cloud-refresh";
 
@@ -51,7 +51,15 @@ function newShutter(): ShutterInput {
 
 export default function Index() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const prefillCustomer = (
+    location.state as {
+      prefillCustomer?: { name?: string; phone?: string; billingAddress?: string; siteAddress?: string };
+    } | null
+  )?.prefillCustomer;
+
   const loadInitial = () => {
+    if (prefillCustomer) return null;
     const activeId = getActiveQuotationId();
     if (activeId) {
       const all = loadAllQuotations();
@@ -86,10 +94,14 @@ export default function Index() {
 
   const [quotationId] = useState(() => initial?.id ?? crypto.randomUUID());
   const [quotationNo] = useState(() => initial?.quotationNo ?? `BRS-${Date.now().toString(36).toUpperCase()}`);
-  const [customerName, setCustomerName] = useState(() => initial?.customerName ?? "");
-  const [customerPhone, setCustomerPhone] = useState(() => initial?.customerPhone ?? "");
-  const [billingAddress, setBillingAddress] = useState(() => (initial as any)?.billingAddress ?? "");
-  const [siteAddress, setSiteAddress] = useState(() => (initial as any)?.siteAddress ?? "");
+  const [customerName, setCustomerName] = useState(() => prefillCustomer?.name ?? initial?.customerName ?? "");
+  const [customerPhone, setCustomerPhone] = useState(() => prefillCustomer?.phone ?? initial?.customerPhone ?? "");
+  const [billingAddress, setBillingAddress] = useState(
+    () => prefillCustomer?.billingAddress ?? (initial as any)?.billingAddress ?? "",
+  );
+  const [siteAddress, setSiteAddress] = useState(
+    () => prefillCustomer?.siteAddress ?? (initial as any)?.siteAddress ?? "",
+  );
   const [productType, setProductType] = useState<ProductType>(() => initial?.productType ?? settings.defaultProduct);
   const [shutters, setShutters] = useState<ShutterInput[]>(() => initial?.shutters ?? [newShutter()]);
   const [customItems, setCustomItems] = useState<CustomItem[]>(() => initial?.customItems ?? []);
@@ -334,40 +346,37 @@ export default function Index() {
   return (
     <div className="min-h-screen bg-background pb-8">
       {/* Header */}
-      <div className="bg-primary text-primary-foreground px-4 py-3 flex items-center justify-between sticky top-0 z-10">
-        <div className="flex items-center gap-3">
-          <img src={logo} alt={COMPANY.name} className="h-11 w-11 rounded-lg object-contain bg-white/10" />
-          <div>
-            <h1 className="text-lg font-extrabold tracking-tight leading-tight">{COMPANY.name}</h1>
-            <p className="text-[11px] opacity-80">Quick Quotation Generator</p>
+      <div className="bg-primary text-primary-foreground px-4 py-3 flex items-center justify-between sticky top-0 z-10 shadow-sm">
+        <div className="flex items-center gap-2 min-w-0">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="text-primary-foreground h-10 w-10 shrink-0"
+            onClick={() => navigate("/")}
+            title="Back to Dashboard"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </Button>
+          <img src={logo} alt={COMPANY.name} className="h-10 w-10 rounded-lg object-contain bg-white/10 shrink-0" />
+          <div className="min-w-0">
+            <h1 className="text-base sm:text-lg font-extrabold tracking-tight leading-tight truncate">New Quotation</h1>
+            <p className="text-[11px] opacity-80 truncate">{COMPANY.name}</p>
           </div>
         </div>
-        <div className="flex gap-1">
-          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/cloud")} title="Cloud Sync & Backup">
+        <div className="flex gap-1 shrink-0">
+          <Button variant="ghost" size="icon" className="text-primary-foreground h-10 w-10" onClick={() => navigate("/cloud")} title="Cloud Sync & Backup">
             <Cloud className="h-5 w-5" />
           </Button>
-          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/saved")} title="Saved Quotations">
-            <History className="h-6 w-6" />
+          <Button variant="ghost" size="icon" className="text-primary-foreground h-10 w-10" onClick={() => navigate("/saved")} title="Saved Quotations">
+            <History className="h-5 w-5" />
           </Button>
-          <Button variant="ghost" size="icon" className="text-primary-foreground h-11 w-11" onClick={() => navigate("/settings")} title="Settings">
-            <Settings className="h-6 w-6" />
+          <Button variant="ghost" size="icon" className="text-primary-foreground h-10 w-10" onClick={() => navigate("/settings")} title="Settings">
+            <Settings className="h-5 w-5" />
           </Button>
         </div>
       </div>
 
       <div className="w-full max-w-lg md:max-w-3xl lg:max-w-5xl mx-auto px-4 mt-4 space-y-5">
-        <Button variant="outline" className="w-full h-14 text-base font-bold border-primary/40 text-primary" onClick={() => navigate("/billing")}>
-          <Receipt className="mr-2 h-5 w-5" /> Open Billing (GST Invoices)
-        </Button>
-
-        <Button variant="outline" className="w-full h-14 text-base font-bold border-primary/40 text-primary" onClick={() => navigate("/measurements")}>
-          <Ruler className="mr-2 h-5 w-5" /> Site Measurement (Naap)
-        </Button>
-
-        <Button variant="outline" className="w-full h-14 text-base font-bold border-primary/40 text-primary" onClick={() => navigate("/orders")}>
-          <ClipboardCheck className="mr-2 h-5 w-5" /> Balance Sheet (Confirmed Orders)
-        </Button>
-
         <div className="flex items-center justify-between">
           <p className="text-sm text-muted-foreground font-medium">{quotationNo}</p>
           <Button variant="ghost" size="sm" className="text-sm font-semibold" onClick={handleNewQuotation}>
