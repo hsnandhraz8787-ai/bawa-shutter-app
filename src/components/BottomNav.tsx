@@ -1,13 +1,13 @@
 import { Link, useLocation } from "react-router-dom";
 import { cn } from "@/lib/utils";
-import { ClipboardCheck, FilePlus2, LayoutDashboard, Receipt, Users } from "lucide-react";
+import { BellRing, FilePlus2, LayoutDashboard, Receipt, Users } from "lucide-react";
 
 const TABS = [
   { to: "/", label: "Home", icon: LayoutDashboard },
   { to: "/customers", label: "Customers", icon: Users },
+  { to: "/followups", label: "Follow-Up", icon: BellRing },
   { to: "/quote", label: "Quote", icon: FilePlus2 },
   { to: "/billing", label: "Bills", icon: Receipt },
-  { to: "/orders", label: "Orders", icon: ClipboardCheck },
 ];
 
 export default function BottomNav() {

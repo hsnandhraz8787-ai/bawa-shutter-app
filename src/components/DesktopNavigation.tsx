@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import logo from "@/assets/logo.png";
 import {
+  BellRing,
   ClipboardCheck,
   Cloud,
   FilePlus2,
@@ -19,6 +20,7 @@ import {
 const links = [
   { to: "/", label: "Dashboard", icon: LayoutDashboard },
   { to: "/customers", label: "Customers (CRM)", icon: Users },
+  { to: "/followups", label: "Pending & Follow-Up", icon: BellRing },
   { to: "/quote", label: "New Quotation", icon: FilePlus2 },
   { to: "/saved", label: "Saved Quotations", icon: History },
   { to: "/billing", label: "Billing & E-Way", icon: Receipt },

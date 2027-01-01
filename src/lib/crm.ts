@@ -15,10 +15,12 @@ import {
   type DocType,
   type Party,
 } from "./billing";
-import { loadAllQuotations, type SavedQuotation } from "./quotations";
+import { loadAllQuotations, saveQuotation, type SavedQuotation } from "./quotations";
 import { loadSites, type SiteRecord } from "./site-measurements";
 import { monthKey } from "./purchases";
-import { formatDateIN, parseMoney, todayIST } from "./utils";
+import { COMPANY } from "./constants";
+import { loadSettings } from "./settings";
+import { dateKeyIST, formatDateIN, parseMoney, todayIST } from "./utils";
 
 export type CustomerStatus = "pending_payment" | "active_order" | "quoted" | "completed" | "lead";
 
@@ -595,3 +597,203 @@ export function formatCustomerSummaryText(c: CustomerProfile): string {
   }
   return lines.filter((l) => l !== undefined).join("\n").trim();
 }
+
+/* ---------------- Reminders & Follow-Ups ---------------- */
+
+/** Calendar days from today (Asia/Kolkata) to a YYYY-MM-DD date. Negative = overdue. */
+export function daysUntilIST(dateStr?: string): number | null {
+  const key = dateKeyIST(dateStr);
+  if (!key) return null;
+  const [ty, tm, td] = todayIST().split("-").map(Number);
+  const [dy, dm, dd] = key.split("-").map(Number);
+  return Math.round((Date.UTC(dy, dm - 1, dd) - Date.UTC(ty, tm - 1, td)) / 86400000);
+}
+
+export function buildCallHref(phone?: string): string | null {
+  const clean = normalizePhone(phone);
+  return clean.length === 10 ? `tel:+91${clean}` : null;
+}
+
+export function buildWhatsAppHref(phone?: string, message?: string): string {
+  const clean = normalizePhone(phone);
+  const base = clean.length === 10 ? `https://wa.me/91${clean}` : "https://wa.me/";
+  return message ? `${base}?text=${encodeURIComponent(message)}` : base;
+}
+
+/** Build a ready-to-send WhatsApp payment reminder including exact pending ₹ and UPI ID. */
+export function buildPaymentReminderMessage(
+  customer: Pick<CustomerProfile, "name" | "totalOrdered" | "totalReceived" | "totalBalance" | "orders">,
+  order?: ConfirmedOrder,
+): string {
+  const settings = loadSettings();
+  const due = order ? balanceOf(order) : customer.totalBalance;
+  const received = order ? orderTotalReceived(order) : customer.totalReceived;
+  const total = order ? order.totalAmount : customer.totalOrdered;
+  const ref = order ? `Order ${order.orderNo}` : `${customer.orders.length} Order${customer.orders.length === 1 ? "" : "s"}`;
+
+  const lines = [
+    `Namaste ${customer.name} ji,`,
+    "",
+    `Yeh ${COMPANY.name} ki taraf se ek polite payment reminder hai.`,
+    "",
+    `Reference: ${ref}`,
+    `Total Amount: ₹${Math.round(total).toLocaleString("en-IN")}`,
+    `Received: ₹${Math.round(received).toLocaleString("en-IN")}`,
+    `*Pending Balance: ₹${Math.round(due).toLocaleString("en-IN")}*`,
+  ];
+  if (settings.upiId?.trim()) {
+    lines.push("", `UPI ID (GPay / PhonePe / Paytm): ${settings.upiId.trim()}`);
+  }
+  lines.push(
+    "",
+    `Kripya balance payment jaldi clear kar dein. Agar koi sawaal ho to humein ${COMPANY.phone} par call kar sakte hain.`,
+    `Dhanyawad!`,
+    `— ${COMPANY.name}`,
+  );
+  return lines.join("\n");
+}
+
+/** Mark the latest WhatsApp reminder timestamp on an order (or customer's pending orders). */
+export function markOrderReminderSent(orderIds: string[]) {
+  const nowIso = new Date().toISOString();
+  const idSet = new Set(orderIds);
+  for (const o of loadOrders()) {
+    if (idSet.has(o.id)) {
+      saveOrder({ ...o, lastReminderAt: nowIso });
+    }
+  }
+}
+
+/** Build a ready-to-send WhatsApp quotation follow-up message. */
+export function buildQuotationFollowUpMessage(q: SavedQuotation): string {
+  const amt = quotationDisplayTotal(q);
+  const name = q.customerName?.trim() || "Sir/Madam";
+  const lines = [
+    `Namaste ${name} ji,`,
+    "",
+    `${COMPANY.name} ki taraf se aapke quotation *${q.quotationNo}* (₹${Math.round(amt).toLocaleString("en-IN")}, date ${formatDateIN(q.createdAt)}) ke baare mein follow-up kar rahe hain.`,
+    "",
+    `Kya aap rolling shutter ka order finalize karna chahenge? Agar koi size change, rate adjustment ya sawaal ho to kripya ${COMPANY.phone} par call ya message karein.`,
+    "",
+    `Dhanyawad!`,
+    `— ${COMPANY.name}`,
+  ];
+  return lines.join("\n");
+}
+
+/** Safely update only the optional follow-up fields on an existing saved quotation. */
+export function updateQuotationFollowUp(
+  quotationId: string,
+  patch: Pick<SavedQuotation, "followUpDate" | "followUpNote" | "followUpStatus">,
+): SavedQuotation | null {
+  const q = loadAllQuotations().find((x) => x.id === quotationId);
+  if (!q) return null;
+  const updated: SavedQuotation = {
+    ...q,
+    followUpDate: patch.followUpDate !== undefined ? patch.followUpDate || undefined : q.followUpDate,
+    followUpNote: patch.followUpNote !== undefined ? patch.followUpNote.trim() || undefined : q.followUpNote,
+    followUpStatus: patch.followUpStatus !== undefined ? patch.followUpStatus : q.followUpStatus ?? "pending",
+  };
+  saveQuotation(updated);
+  return updated;
+}
+
+export interface QuotationFollowUpItem {
+  quotation: SavedQuotation;
+  customerKey: string;
+  amount: number;
+  phone: string;
+  daysUntil: number | null; // negative = overdue, 0 = today, positive = upcoming
+  ageDays: number;
+  state: "overdue" | "today" | "upcoming" | "unscheduled" | "closed";
+  confirmed: boolean;
+}
+
+/** All quotations formatted for CRM follow-up tracking (excludes none — classifies closed/confirmed cleanly). */
+export function getQuotationFollowUps(): QuotationFollowUpItem[] {
+  const quotations = loadAllQuotations();
+  const orders = loadOrders();
+  const confirmedIds = new Set(orders.map((o) => o.quotationId).filter(Boolean));
+  const customers = buildCrmCustomers();
+  const quoteToCustomerKey = new Map<string, string>();
+  for (const c of customers) {
+    for (const q of c.quotations) quoteToCustomerKey.set(q.id, c.key);
+  }
+
+  const items: QuotationFollowUpItem[] = quotations.map((q) => {
+    const confirmed = confirmedIds.has(q.id) || q.followUpStatus === "won";
+    const closed = confirmed || q.followUpStatus === "lost";
+    const daysUntil = q.followUpDate ? daysUntilIST(q.followUpDate) : null;
+    const createdDays = daysUntilIST(q.createdAt);
+    const ageDays = createdDays !== null ? Math.max(0, -createdDays) : 0;
+
+    let state: QuotationFollowUpItem["state"] = "unscheduled";
+    if (closed) state = "closed";
+    else if (daysUntil !== null) {
+      if (daysUntil < 0) state = "overdue";
+      else if (daysUntil === 0) state = "today";
+      else state = "upcoming";
+    }
+
+    return {
+      quotation: q,
+      customerKey:
+        quoteToCustomerKey.get(q.id) ??
+        makeCustomerKey({ phone: q.customerPhone, name: q.customerName }),
+      amount: quotationDisplayTotal(q),
+      phone: normalizePhone(q.customerPhone),
+      daysUntil,
+      ageDays,
+      state,
+      confirmed,
+    };
+  });
+
+  const rank: Record<QuotationFollowUpItem["state"], number> = {
+    overdue: 0,
+    today: 1,
+    upcoming: 2,
+    unscheduled: 3,
+    closed: 4,
+  };
+
+  return items.sort((a, b) => {
+    if (rank[a.state] !== rank[b.state]) return rank[a.state] - rank[b.state];
+    if (a.daysUntil !== null && b.daysUntil !== null && a.daysUntil !== b.daysUntil) {
+      return a.daysUntil - b.daysUntil;
+    }
+    return toTimestamp(b.quotation.updatedAt || b.quotation.createdAt) - toTimestamp(a.quotation.updatedAt || a.quotation.createdAt);
+  });
+}
+
+export interface PendingPaymentItem {
+  customer: CustomerProfile;
+  dueAmount: number;
+  lastPaymentDate: string;
+  lastReminderAt: string;
+  pendingOrders: ConfirmedOrder[];
+}
+
+/** Pending payment list sorted highest due amount first. */
+export function getPendingPaymentList(customersInput?: CustomerProfile[]): PendingPaymentItem[] {
+  const customers = customersInput ?? buildCrmCustomers();
+  return customers
+    .filter((c) => c.totalBalance > 0)
+    .map((c) => {
+      const pendingOrders = c.orders.filter((o) => balanceOf(o) > 0);
+      const lastReminderAt = pendingOrders
+        .map((o) => o.lastReminderAt || "")
+        .filter(Boolean)
+        .sort()
+        .pop() || "";
+      return {
+        customer: c,
+        dueAmount: c.totalBalance,
+        lastPaymentDate: c.payments[0]?.date || "",
+        lastReminderAt,
+        pendingOrders,
+      };
+    })
+    .sort((a, b) => b.dueAmount - a.dueAmount);
+}
+

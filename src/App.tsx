@@ -6,6 +6,7 @@ import { HashRouter, Routes, Route } from "react-router-dom";
 import DashboardPage from "./pages/DashboardPage";
 import CustomersPage from "./pages/CustomersPage";
 import CustomerDetailPage from "./pages/CustomerDetailPage";
+import FollowUpsPage from "./pages/FollowUpsPage";
 import Index from "./pages/Index";
 import SettingsPage from "./pages/SettingsPage";
 import SavedQuotations from "./pages/SavedQuotations";
@@ -39,6 +40,7 @@ const App = () => (
             <Route path="/" element={<ProtectedRoute allow={["owner"]}><AppShell><DashboardPage /></AppShell></ProtectedRoute>} />
             <Route path="/customers" element={<ProtectedRoute allow={["owner"]}><AppShell><CustomersPage /></AppShell></ProtectedRoute>} />
             <Route path="/customers/:key" element={<ProtectedRoute allow={["owner"]}><AppShell><CustomerDetailPage /></AppShell></ProtectedRoute>} />
+            <Route path="/followups" element={<ProtectedRoute allow={["owner"]}><AppShell><FollowUpsPage /></AppShell></ProtectedRoute>} />
             <Route path="/quote" element={<ProtectedRoute allow={["owner"]}><AppShell><Index /></AppShell></ProtectedRoute>} />
             <Route path="/cloud" element={<ProtectedRoute allow={["owner"]}><AppShell><CloudSyncPage /></AppShell></ProtectedRoute>} />
             <Route path="/settings" element={<ProtectedRoute allow={["owner"]}><AppShell><SettingsPage /></AppShell></ProtectedRoute>} />

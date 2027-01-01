@@ -23,6 +23,8 @@ export interface ConfirmedOrder {
   note?: string;
   /** Fitting date (YYYY-MM-DD) — reminder starts 3 days before */
   fittingDate?: string;
+  /** ISO timestamp when last WhatsApp payment reminder was opened */
+  lastReminderAt?: string;
   createdAt: string;
   updatedAt: string;
 }

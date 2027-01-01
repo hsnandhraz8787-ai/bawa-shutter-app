@@ -1,14 +1,23 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  buildCallHref,
   buildCrmCustomers,
+  buildPaymentReminderMessage,
   buildPrefilledBillForCustomer,
+  buildQuotationFollowUpMessage,
+  buildWhatsAppHref,
   formatCustomerSummaryText,
   getCrmCustomer,
   getCrmDashboardStats,
+  getPendingPaymentList,
+  getQuotationFollowUps,
   makeCustomerKey,
+  markOrderReminderSent,
   normalizePhone,
   recordOrderPayment,
+  updateQuotationFollowUp,
 } from "@/lib/crm";
+import { addDaysIST, todayIST } from "@/lib/utils";
 import { saveBill, newBill, upsertParty } from "@/lib/billing";
 import { saveOrder, type ConfirmedOrder } from "@/lib/orders";
 import { saveQuotation, type SavedQuotation } from "@/lib/quotations";
@@ -141,5 +150,77 @@ describe("CRM aggregation & customer 360 ledger", () => {
     const summary = formatCustomerSummaryText(stats.topDueCustomers[0]);
     expect(summary).toContain("Gupta Builders");
     expect(summary).toContain("55,000");
+  });
+
+  it("builds call links, WhatsApp payment reminders, pending payment list, and quotation follow-ups", () => {
+    expect(buildCallHref("+91 98765 43210")).toBe("tel:+919876543210");
+    expect(buildCallHref("123")).toBeNull();
+    expect(buildWhatsAppHref("9876543210", "Hi there")).toBe(
+      "https://wa.me/919876543210?text=Hi%20there",
+    );
+
+    saveOrder({
+      id: "o_small",
+      orderNo: "ORD-0010",
+      customerName: "Small Due",
+      customerPhone: "9876500001",
+      totalAmount: 20000,
+      payments: [{ id: "p1", amount: 5000, date: "2027-01-01T06:00:00.000Z" }],
+      status: "confirmed",
+      createdAt: "2027-01-01T06:00:00.000Z",
+      updatedAt: "2027-01-01T06:00:00.000Z",
+    });
+    saveOrder({
+      id: "o_big",
+      orderNo: "ORD-0011",
+      customerName: "Big Due",
+      customerPhone: "9876500002",
+      totalAmount: 100000,
+      payments: [],
+      status: "in_progress",
+      createdAt: "2027-01-01T06:00:00.000Z",
+      updatedAt: "2027-01-01T06:00:00.000Z",
+    });
+
+    const pending = getPendingPaymentList();
+    expect(pending.map((x) => x.customer.name)).toEqual(["Big Due", "Small Due"]);
+    expect(pending[0].dueAmount).toBe(100000);
+
+    const reminderMsg = buildPaymentReminderMessage(pending[0].customer);
+    expect(reminderMsg).toContain("Big Due");
+    expect(reminderMsg).toContain("1,00,000");
+    expect(reminderMsg).toContain("UPI ID");
+
+    markOrderReminderSent(["o_big"]);
+    expect(getPendingPaymentList()[0].lastReminderAt).toBeTruthy();
+
+    const quote: SavedQuotation = {
+      id: "qf1",
+      quotationNo: "BRS-900",
+      customerName: "FollowUp Lead",
+      customerPhone: "9876500003",
+      shutters: [],
+      grandTotal: 45000,
+      createdAt: "2026-12-28T06:00:00.000Z",
+      updatedAt: "2026-12-28T06:00:00.000Z",
+    };
+    saveQuotation(quote);
+    updateQuotationFollowUp("qf1", {
+      followUpDate: todayIST(),
+      followUpNote: "Call evening",
+      followUpStatus: "pending",
+    });
+
+    const followUps = getQuotationFollowUps();
+    expect(followUps[0].quotation.id).toBe("qf1");
+    expect(followUps[0].state).toBe("today");
+    expect(followUps[0].quotation.followUpNote).toBe("Call evening");
+
+    const fuMsg = buildQuotationFollowUpMessage(followUps[0].quotation);
+    expect(fuMsg).toContain("BRS-900");
+    expect(fuMsg).toContain("45,000");
+
+    // Verify addDaysIST moves forward correctly
+    expect(addDaysIST(3, new Date("2026-12-30T10:00:00.000Z"))).toBe("2027-01-02");
   });
 });

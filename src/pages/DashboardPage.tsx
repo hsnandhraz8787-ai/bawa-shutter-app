@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   BellRing,
+  CalendarClock,
   ChevronRight,
   ClipboardCheck,
   Cloud,
@@ -25,10 +26,17 @@ import {
   X,
 } from "lucide-react";
 import {
+  buildCallHref,
   buildCrmCustomers,
+  buildPaymentReminderMessage,
+  buildWhatsAppHref,
   getCrmDashboardStats,
+  getQuotationFollowUps,
+  markOrderReminderSent,
+  type CustomerProfile,
   type CustomerTimelineItem,
 } from "@/lib/crm";
+import { toast } from "sonner";
 import { nextBillNo } from "@/lib/billing";
 import { fittingLabel, daysToFitting, inr } from "@/lib/orders";
 import { monthLabel } from "@/lib/purchases";
@@ -73,6 +81,19 @@ export default function DashboardPage() {
   }, []);
 
   const stats = useMemo(() => getCrmDashboardStats(customers), [customers]);
+  const dueFollowUps = useMemo(
+    () => getQuotationFollowUps().filter((x) => x.state === "overdue" || x.state === "today"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [customers],
+  );
+
+  const sendPaymentReminder = (c: CustomerProfile) => {
+    const msg = buildPaymentReminderMessage(c);
+    const pendingOrderIds = c.orders.filter((o) => o.totalAmount > o.payments.reduce((s, p) => s + p.amount, 0)).map((o) => o.id);
+    if (pendingOrderIds.length) markOrderReminderSent(pendingOrderIds);
+    window.open(buildWhatsAppHref(c.phone, msg), "_blank", "noopener,noreferrer");
+    toast.success(`WhatsApp reminder tayyar — ${c.name}`);
+  };
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -258,7 +279,7 @@ export default function DashboardPage() {
         <section aria-label="Business summary" className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <button
             type="button"
-            onClick={() => navigate("/customers?filter=due")}
+            onClick={() => navigate("/followups?tab=payments")}
             className="text-left rounded-2xl border bg-card p-4 shadow-sm hover:shadow-md transition-shadow space-y-1"
           >
             <div className="flex items-center justify-between text-muted-foreground">
@@ -419,44 +440,117 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     className="text-xs font-semibold text-primary"
-                    onClick={() => navigate("/customers?filter=due")}
+                    onClick={() => navigate("/followups?tab=payments")}
                   >
                     View All ({stats.customersWithBalance})
                   </button>
                 </div>
                 <div className="space-y-2">
-                  {stats.topDueCustomers.map((c) => (
-                    <button
-                      key={c.key}
-                      type="button"
-                      onClick={() => navigate(`/customers/${encodeURIComponent(c.key)}`)}
-                      className="w-full text-left rounded-xl bg-muted/60 hover:bg-muted p-3 transition-colors flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-bold text-sm truncate">{c.name}</p>
-                        <p className="text-xs text-muted-foreground">
-                          {c.orders.length} order{c.orders.length === 1 ? "" : "s"} · Received {inr(c.totalReceived)}
-                        </p>
+                  {stats.topDueCustomers.map((c) => {
+                    const callHref = buildCallHref(c.phone);
+                    return (
+                      <div key={c.key} className="rounded-xl bg-muted/60 p-3 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/customers/${encodeURIComponent(c.key)}`)}
+                          className="min-w-0 text-left flex-1"
+                        >
+                          <p className="font-bold text-sm truncate">{c.name}</p>
+                          <p className="text-xs text-muted-foreground">
+                            Due <b className="text-destructive tabular-nums">{inr(c.totalBalance)}</b> · Received {inr(c.totalReceived)}
+                          </p>
+                        </button>
+                        <div className="flex gap-1 shrink-0">
+                          {callHref && (
+                            <Button asChild size="icon" variant="outline" className="h-9 w-9" title={`Call ${c.name}`}>
+                              <a href={callHref} aria-label={`Call ${c.name}`}>
+                                <Phone className="h-4 w-4 text-primary" />
+                              </a>
+                            </Button>
+                          )}
+                          <Button
+                            size="icon"
+                            className="h-9 w-9 bg-[hsl(142,70%,32%)] hover:bg-[hsl(142,70%,27%)] text-white"
+                            onClick={() => sendPaymentReminder(c)}
+                            title={`WhatsApp payment reminder to ${c.name}`}
+                            aria-label={`WhatsApp payment reminder to ${c.name}`}
+                          >
+                            <MessageCircle className="h-4 w-4" />
+                          </Button>
+                        </div>
                       </div>
-                      <span className="text-sm font-extrabold text-destructive tabular-nums shrink-0 flex items-center gap-1">
-                        {inr(c.totalBalance)}
-                        <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                      </span>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </section>
             )}
           </div>
         )}
 
+        {/* Due Quotation Follow-Ups */}
+        {dueFollowUps.length > 0 && (
+          <section className="rounded-2xl border border-amber-500/40 bg-amber-50/60 dark:bg-amber-950/20 p-4 shadow-sm space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                <CalendarClock className="h-4 w-4" /> Quotation Follow-Up Due ({dueFollowUps.length})
+              </h2>
+              <button
+                type="button"
+                className="text-xs font-semibold text-primary"
+                onClick={() => navigate("/followups?tab=quotes")}
+              >
+                View All
+              </button>
+            </div>
+            <div className="space-y-2">
+              {dueFollowUps.slice(0, 3).map((item) => {
+                const callHref = buildCallHref(item.phone);
+                return (
+                  <div key={item.quotation.id} className="rounded-xl bg-card p-3 border flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      className="text-left min-w-0 flex-1"
+                      onClick={() => navigate(`/customers/${encodeURIComponent(item.customerKey)}`)}
+                    >
+                      <p className="font-bold text-sm truncate">{item.quotation.customerName || "Customer"}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {item.quotation.quotationNo} · {inr(item.amount)} ·{" "}
+                        <span className={item.state === "overdue" ? "text-destructive font-semibold" : "text-amber-700 font-semibold"}>
+                          {item.state === "overdue" ? `${Math.abs(item.daysUntil || 0)}d overdue` : "Today"}
+                        </span>
+                      </p>
+                    </button>
+                    <div className="flex gap-1 shrink-0">
+                      {callHref && (
+                        <Button asChild size="icon" variant="outline" className="h-9 w-9">
+                          <a href={callHref} aria-label={`Call ${item.quotation.customerName}`}>
+                            <Phone className="h-4 w-4 text-primary" />
+                          </a>
+                        </Button>
+                      )}
+                      <Button
+                        size="icon"
+                        className="h-9 w-9 bg-[hsl(142,70%,32%)] hover:bg-[hsl(142,70%,27%)] text-white"
+                        onClick={() => navigate("/followups?tab=quotes")}
+                        aria-label="Open follow-ups"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Mobile Quick Links for Secondary Modules */}
         <section className="grid grid-cols-4 gap-2 lg:hidden">
           {[
+            { to: "/orders", label: "Orders", icon: ClipboardCheck },
             { to: "/saved", label: "Quotes", icon: History },
             { to: "/gst", label: "GST", icon: Percent },
             { to: "/measurements", label: "Naap", icon: Ruler },
-            { to: "/cloud", label: "Cloud", icon: Cloud },
           ].map(({ to, label, icon: Icon }) => (
             <button
               key={to}

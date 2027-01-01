@@ -23,6 +23,10 @@ export interface SavedQuotation {
   discountNote?: string;
   settingsSnapshot?: AppSettings;
   grandTotal: number;
+  /** Optional CRM follow-up reminder (YYYY-MM-DD in Asia/Kolkata) */
+  followUpDate?: string;
+  followUpNote?: string;
+  followUpStatus?: "pending" | "won" | "lost";
   createdAt: string;
   updatedAt: string;
 }

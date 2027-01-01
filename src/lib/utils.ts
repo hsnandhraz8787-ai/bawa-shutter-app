@@ -35,6 +35,13 @@ export function todayIST(now: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Add calendar days to today's Asia/Kolkata date and return YYYY-MM-DD. */
+export function addDaysIST(days: number, from: Date = new Date()): string {
+  const [y, m, d] = todayIST(from).split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + days, 12, 0, 0));
+  return todayIST(next);
+}
+
 /** Convert any YYYY-MM-DD string, ISO timestamp, or Date into an Asia/Kolkata YYYY-MM-DD key. */
 export function dateKeyIST(value?: string | Date): string {
   if (!value) return "";

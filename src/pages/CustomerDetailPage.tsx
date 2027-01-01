@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   ArrowLeft,
+  CalendarClock,
   ClipboardCheck,
   Eye,
   FilePlus2,
@@ -31,14 +32,21 @@ import {
   Truck,
 } from "lucide-react";
 import {
+  buildCallHref,
+  buildPaymentReminderMessage,
   buildPrefilledBillForCustomer,
+  buildQuotationFollowUpMessage,
+  buildWhatsAppHref,
   formatCustomerSummaryText,
   getCrmCustomer,
+  markOrderReminderSent,
   quotationDisplayTotal,
   recordOrderPayment,
+  updateQuotationFollowUp,
   type CustomerProfile,
   type CustomerTimelineItem,
 } from "@/lib/crm";
+import { addDaysIST } from "@/lib/utils";
 import {
   billFromQuotation,
   calcBillTotals,
@@ -94,6 +102,12 @@ export default function CustomerDetailPage() {
   // Edit party dialog
   const [editOpen, setEditOpen] = useState(false);
   const [partyDraft, setPartyDraft] = useState<Party | null>(null);
+
+  // Follow-up dialog
+  const [fuQuote, setFuQuote] = useState<SavedQuotation | null>(null);
+  const [fuDate, setFuDate] = useState("");
+  const [fuNote, setFuNote] = useState("");
+  const [fuStatus, setFuStatus] = useState<"pending" | "won" | "lost">("pending");
 
   const refresh = () => setCustomer(getCrmCustomer(key));
   useCloudRefresh(refresh);
@@ -257,6 +271,34 @@ export default function CustomerDetailPage() {
     window.open(`https://wa.me/${phone}?text=${encodeURIComponent(formatCustomerSummaryText(customer))}`, "_blank");
   };
 
+  const sendPaymentReminder = (order?: ConfirmedOrder) => {
+    const msg = buildPaymentReminderMessage(customer, order);
+    const ids = order ? [order.id] : customer.orders.filter((o) => balanceOf(o) > 0).map((o) => o.id);
+    if (ids.length) markOrderReminderSent(ids);
+    window.open(buildWhatsAppHref(customer.phone, msg), "_blank", "noopener,noreferrer");
+    refresh();
+    toast.success(`WhatsApp payment reminder tayyar — ${customer.name}`);
+  };
+
+  const openFollowUp = (q: SavedQuotation) => {
+    setFuQuote(q);
+    setFuDate(q.followUpDate || addDaysIST(1));
+    setFuNote(q.followUpNote || "");
+    setFuStatus(q.followUpStatus || "pending");
+  };
+
+  const saveFollowUp = () => {
+    if (!fuQuote) return;
+    updateQuotationFollowUp(fuQuote.id, {
+      followUpDate: fuDate,
+      followUpNote: fuNote,
+      followUpStatus: fuStatus,
+    });
+    setFuQuote(null);
+    refresh();
+    toast.success("Follow-up reminder save ho gaya!");
+  };
+
   const tabs: { id: TabId; label: string }[] = [
     { id: "timeline", label: `All (${customer.timeline.length})` },
     { id: "quotes", label: `Quotes (${customer.quotations.length})` },
@@ -353,6 +395,14 @@ export default function CustomerDetailPage() {
               <Share2 className="mr-1.5 h-4 w-4" /> Ledger
             </Button>
           </div>
+          {customer.totalBalance > 0 && (
+            <Button
+              className="w-full h-11 font-bold text-xs sm:text-sm bg-[hsl(142,70%,32%)] hover:bg-[hsl(142,70%,27%)] text-white"
+              onClick={() => sendPaymentReminder()}
+            >
+              <MessageCircle className="mr-2 h-4 w-4" /> Send WhatsApp Payment Reminder ({inr(customer.totalBalance)})
+            </Button>
+          )}
         </section>
 
         {/* One-tap Actions */}
@@ -439,38 +489,81 @@ export default function CustomerDetailPage() {
                 Is customer ka koi quotation nahi hai.
               </p>
             )}
-            {customer.quotations.map((q) => (
-              <div key={q.id} className="rounded-2xl border bg-card p-4 shadow-sm space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-extrabold">{q.quotationNo}</p>
-                    <p className="text-xs text-muted-foreground">{formatDateIN(q.createdAt)}</p>
+            {customer.quotations.map((q) => {
+              const callHref = buildCallHref(q.customerPhone || customer.phone);
+              return (
+                <div key={q.id} className="rounded-2xl border bg-card p-4 shadow-sm space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-extrabold">{q.quotationNo}</p>
+                      <p className="text-xs text-muted-foreground">{formatDateIN(q.createdAt)}</p>
+                      {q.followUpDate && (
+                        <p className="text-[11px] font-semibold text-primary mt-0.5">
+                          Follow-Up: {formatDateIN(q.followUpDate)}
+                          {q.followUpStatus === "won" ? " (Won)" : q.followUpStatus === "lost" ? " (Closed)" : ""}
+                        </p>
+                      )}
+                    </div>
+                    <p className="text-base font-extrabold text-primary tabular-nums">
+                      {inr(quotationDisplayTotal(q))}
+                    </p>
                   </div>
-                  <p className="text-base font-extrabold text-primary tabular-nums">
-                    {inr(quotationDisplayTotal(q))}
-                  </p>
+                  {q.followUpNote && (
+                    <p className="text-xs bg-muted/60 rounded-lg px-2.5 py-1.5 text-foreground/80">
+                      {q.followUpNote}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-3 gap-2">
+                    <Button size="sm" variant="outline" className="h-10 text-xs font-bold" onClick={() => void viewQuotationPdf(q)}>
+                      <Eye className="mr-1 h-3.5 w-3.5" /> PDF
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-10 text-xs font-bold"
+                      onClick={() => {
+                        setActiveQuotationId(q.id);
+                        navigate("/quote");
+                      }}
+                    >
+                      <Pencil className="mr-1 h-3.5 w-3.5" /> Edit
+                    </Button>
+                    <Button size="sm" className="h-10 text-xs font-bold" onClick={() => convertQuoteToBill(q)}>
+                      <Receipt className="mr-1 h-3.5 w-3.5" /> To Bill
+                    </Button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <Button
+                      size="sm"
+                      className="h-9 text-xs font-bold bg-[hsl(142,70%,32%)] hover:bg-[hsl(142,70%,27%)] text-white"
+                      onClick={() =>
+                        window.open(
+                          buildWhatsAppHref(q.customerPhone || customer.phone, buildQuotationFollowUpMessage(q)),
+                          "_blank",
+                          "noopener,noreferrer",
+                        )
+                      }
+                    >
+                      <MessageCircle className="mr-1 h-3.5 w-3.5" /> Follow-Up
+                    </Button>
+                    {callHref ? (
+                      <Button asChild size="sm" variant="outline" className="h-9 text-xs font-bold">
+                        <a href={callHref}>
+                          <Phone className="mr-1 h-3.5 w-3.5 text-primary" /> Call
+                        </a>
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="outline" className="h-9 text-xs" disabled>
+                        <Phone className="mr-1 h-3.5 w-3.5" /> Call
+                      </Button>
+                    )}
+                    <Button size="sm" variant="secondary" className="h-9 text-xs font-bold" onClick={() => openFollowUp(q)}>
+                      <CalendarClock className="mr-1 h-3.5 w-3.5" /> Remind
+                    </Button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <Button size="sm" variant="outline" className="h-10 text-xs font-bold" onClick={() => void viewQuotationPdf(q)}>
-                    <Eye className="mr-1 h-3.5 w-3.5" /> PDF
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-10 text-xs font-bold"
-                    onClick={() => {
-                      setActiveQuotationId(q.id);
-                      navigate("/quote");
-                    }}
-                  >
-                    <Pencil className="mr-1 h-3.5 w-3.5" /> Edit
-                  </Button>
-                  <Button size="sm" className="h-10 text-xs font-bold" onClick={() => convertQuoteToBill(q)}>
-                    <Receipt className="mr-1 h-3.5 w-3.5" /> To Bill
-                  </Button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -764,6 +857,61 @@ export default function CustomerDetailPage() {
       </Dialog>
 
       <EwayBillDialog bill={ewayBill} open={!!ewayBill} onOpenChange={(o) => !o && setEwayBill(null)} />
+
+      <Dialog open={!!fuQuote} onOpenChange={(o) => !o && setFuQuote(null)}>
+        <DialogContent className="max-w-[92vw] sm:max-w-sm rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-extrabold">Quotation Follow-Up Reminder</DialogTitle>
+          </DialogHeader>
+          {fuQuote && (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                <b>{customer.name}</b> · {fuQuote.quotationNo}
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                <Button type="button" size="sm" variant="outline" className="h-9 text-xs font-semibold" onClick={() => setFuDate(addDaysIST(1))}>
+                  Tomorrow
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="h-9 text-xs font-semibold" onClick={() => setFuDate(addDaysIST(3))}>
+                  +3 Days
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="h-9 text-xs font-semibold" onClick={() => setFuDate(addDaysIST(7))}>
+                  +7 Days
+                </Button>
+              </div>
+              <div>
+                <Label className="text-xs font-bold">Follow-Up Date (India)</Label>
+                <Input type="date" className="h-11 mt-1" value={fuDate} onChange={(e) => setFuDate(e.target.value)} />
+              </div>
+              <div>
+                <Label className="text-xs font-bold">Status</Label>
+                <Select value={fuStatus} onValueChange={(v) => setFuStatus(v as "pending" | "won" | "lost")}>
+                  <SelectTrigger className="h-11 mt-1">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pending">Pending Follow-Up</SelectItem>
+                    <SelectItem value="won">Order Won / Finalized</SelectItem>
+                    <SelectItem value="lost">Closed / Lost</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div>
+                <Label className="text-xs font-bold">Note (optional)</Label>
+                <Textarea className="min-h-[65px] mt-1" placeholder="e.g. Call after 5pm" value={fuNote} onChange={(e) => setFuNote(e.target.value)} />
+              </div>
+            </div>
+          )}
+          <DialogFooter className="flex-row gap-2 pt-2">
+            <Button variant="outline" className="flex-1 h-11" onClick={() => setFuQuote(null)}>
+              Cancel
+            </Button>
+            <Button className="flex-1 h-11 font-bold" onClick={saveFollowUp}>
+              Save Reminder
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
